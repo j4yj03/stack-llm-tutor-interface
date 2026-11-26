@@ -135,7 +135,10 @@ class HintPolicy:
             for field in ("include_solution_steps", "include_final_answer"):
                 if type(config[field]) is not bool:
                     raise HintPolicyError(f"Hilfestufe {key}: {field} muss ein boolescher Wert sein")
-
+            # Hinweis: include_solution_steps / include_final_answer sind die
+            # STUFENfreigabe der doppelten Referenzfreigabe; erst mit der
+            # Kontextfreigabe (ContextOptions) entscheidet der PromptBuilder
+            # ueber Loesungsschritte bzw. Endloesung im Prompt.
             limit = config["max_solution_steps"]
             if limit is not None and (type(limit) is not int or limit < 0):
                 raise HintPolicyError(

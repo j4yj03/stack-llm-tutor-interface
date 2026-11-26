@@ -650,3 +650,45 @@ def test_pairing_and_summary_do_not_mix_models_cases_levels_or_repetitions(run_d
     summary = read_csv(run_dir / "derived" / "summary.csv")
     assert {row["model"] for row in summary} == {"m", "m2", "m3"}
     assert all(row["n_success"] == "1" for row in summary if row["profile_id"] == "base")
+
+
+def _read_bom_csv(path: Path, delimiter: str = ";") -> List[dict]:
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle, delimiter=delimiter))
+
+
+def test_report_exports_readable_outputs_csv(run_dir: Path):
+    built = build_report(run_dir)
+    path = Path(built["ausgaben_path"])
+    assert path == run_dir / "derived" / "ausgaben.csv"
+    assert path.is_file()
+    rows = _read_bom_csv(path)
+    assert built["ausgaben_rows"] == len(rows) == 4
+    # Roh-Export enthaelt alle Versuche inkl. Mock und Fehler, mit
+    # expliziter Herkunfts-/Ergebnisspalte (Fachkennzahlen bleiben getrennt).
+    by_attempt = {row["attempt_id"]: row for row in rows}
+    assert by_attempt["a1"]["execution_source"] == "live_tutor_api"
+    assert by_attempt["a1"]["hint"] == "Prüfe die äußere Funktion."
+    assert by_attempt["a1"]["outcome"] == "success"
+    assert by_attempt["a4"]["execution_source"] == "mock"
+    assert by_attempt["a4"]["hint"] == "Mockantwort"
+    assert by_attempt["a3"]["outcome"] == "server_error"
+    assert by_attempt["a3"]["safe_error"] == "Tutor-HTTP-Status 502: X"
+    assert by_attempt["a3"]["hint"] == ""
+    # Status/Herrenangaben bleiben erhalten, keine Metrikzellen.
+    assert {"execution_source", "outcome", "hint", "safe_error"} <= set(rows[0])
+
+
+def test_ausgaben_csv_header_only_without_generations(tmp_path: Path):
+    run_dir = tmp_path / "runs" / "empty-report"
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps({"run_id": "empty-report"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    built = build_report(run_dir)
+    assert built["ausgaben_rows"] == 0
+    with open(Path(built["ausgaben_path"]), encoding="utf-8-sig", newline="") as handle:
+        reader = csv.reader(handle, delimiter=";")
+        assert next(reader)[0] == "job_id"
+        assert next(reader, None) is None

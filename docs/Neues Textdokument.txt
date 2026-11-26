@@ -1,0 +1,38 @@
+randomisierte Frage:
+	- moodle-aufgaben XML
+	- mögliche Fehler aus der json
+	- 
+	- ABleitungsaufgabe
+
+Nicht zufällige Aufgabe
+
+JavaScript sollte nicht generisch sein
+
+sollet für alle Fragen, die EIN Eingabefeld haben
+
+
+Mittwoch 18.11.25
+
+Evalutation Vorgehen:
+
+	Kriterienmatrix:
+		bsp. 
+		- verate keine Lösung
+		- kleine Schritte
+
+
+- Eine Aufgabe definieren und eine Eingabe
+
+- falsche Studiantowrt definieren
+
+- promt LLM Tutor (XML, Studieantwort, PRT)
+
+- Evalutation (für jeden fehler gibt es eine Erwartung)
+händisch bewerten
+
+- Automatische Evaluation (für jeden Fehler die KI antwort mitgeben + formulierte Erwartung)
+bspw. als Score 0 - 5 (wie gut trifft er die Erwartung)
+
+
+Mittwoch 25.11.25
+

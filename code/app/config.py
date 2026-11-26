@@ -6,11 +6,24 @@ from typing import Dict, List, Optional, Set
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+_ENV_FILE = BASE_DIR / ".env"
+
 try:
     from dotenv import load_dotenv
-    load_dotenv(BASE_DIR / ".env")
 except ImportError:
-    pass
+    # Nicht-still wegpacken: Eine vorhandene, aber ignorierte .env fuehrt zu
+    # irrefuehrenden Folgerroren (z. B. "Kein API-Key gesetzt"). Ohne .env
+    # bleibt rein umgebungsvariablenbasierte Konfiguration ausdruecklich erlaubt.
+    if _ENV_FILE.exists():
+        raise RuntimeError(
+            "python-dotenv ist nicht installiert, aber '"
+            + str(_ENV_FILE)
+            + "' existiert. Installiere python-dotenv "
+            "(pip install python-dotenv) oder setze alle LLM_*-Variablen "
+            "direkt als Umgebungsvariablen."
+        ) from None
+else:
+    load_dotenv(_ENV_FILE)
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -162,16 +175,39 @@ ALLOWED_MODELS.add(LLM_MODEL)
 # Aktive Kontextoptionen der Tutor-Flows (Kommagetrennt in CONTEXT_OPTIONS).
 # Gültig sind die ContextOptions-Felder, mit oder ohne Präfix "include_".
 # Unbekannte Namen verhindern bewusst den Serverstart (Fail-fast).
+#
+# Auswertung der Flags:
+# - Optionen schalten einzelne Abschnitte im User-Message-Kontext
+#   (app/prompt_builder.py) ein; der Abschnittstext beschriftet je Flag,
+#   was in den LLM-Kontext gelangt.
+# - Loesungsschritte und Endloesung brauchen zusaetzlich die Stufenfreigabe
+#   der aktiven HintPolicy (doppelte Freigabe, siehe _VALID → prompt_builder).
+# - Auf Stufe 0 bzw. individueller Startwahl schneidet
+#   TUTOR_STAGE0_CONTEXT_OPTIONS die angeforderten Flags unabhaengig zurück.
 _VALID_CONTEXT_OPTIONS = frozenset({
+    # Abfrage des vorangegangenen Codeblocks: Erlaubt die Ausweisung der
+    # vervollstaendigten Aufgabenstellung im Prompt (Abschnitt AUFGABENSTELLUNG).
     "question_text",
+    # Studierendeingabe; nicht vertrauenswuerdig, wird isoliert in
+    # <student_answer> gerendert (nie ins System-Role).
     "student_answer",
+    # Bereitgestellter Stack-Diagnosecode (Abschnitt PRT-DIAGNOSECODE bzw.
+    # BEREITGESTELLTE DIAGNOSE).
     "diagnosis_code",
+    # Bereitgestellter Feedbacktext des Pruefers, getrennt vom Code steuerbar.
     "prt_feedback",
+    # Stack-Score; unabhaengig vom Diagnosemodus wahlbar; braucht einen echten Wert.
     "score",
+    # Fachliche Lernziele der Aufgabe (Abschnitt LERNZIELE).
     "learning_goals",
+    # Mathematische Regeln; lokales Task-JSON unterstuetzt das Feld bewusst nicht
+    # (synchronisiertes Schema-Update noetig).
     "math_rules",
+    # Referenzschritte; brauchen zusaetzlich die Stufenfreigabe (default Stufe 3).
     "solution_steps",
+    # Referenzendloesung; doppelt gesperrt (Kontextflag UND Stufenfreigabe, Default Stufe 4).
     "final_answer",
+    # Gerenderte Chat-Historie im Prompt; verbleibt serverseitig gespeichert.
     "chat_history",
 })
 

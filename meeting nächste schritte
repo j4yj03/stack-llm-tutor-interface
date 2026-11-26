@@ -41,3 +41,32 @@ what would happen if we didn't supply any interface?
 		- have a set of possible error
 			- what is the next answer of the llm tutor
 			- use another llm for rating the questions/error/result
+
+
+Mittwoch 21.10.25
+
+Evaluation:
+
+	Ausgangslage:
+		- Fehler als Studierenden Antwort
+			- Set an Fehlern lann von LLM generiert werden
+		- Unsere Erwartungshaltung an den LLM Tutor
+
+		
+	Auswertung des LLM (über verschiedene Modelle):
+		- händisch von Persinen
+
+		- selbe Auswertung über Claud/GPT
+
+		- wie groß sind die Unterschiede zwischen händisch und Claud/GPT
+
+
+
+Mittwoch 18.11.25
+
+Evalutation:
+
+	Kriterienmatrix:
+		bsp. 
+		- verate keine Lösung
+		- kleine Schritte

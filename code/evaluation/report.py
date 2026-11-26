@@ -4,6 +4,7 @@
 - review-import: validierte CSV-Bewertungen -> ratings.jsonl
 - report: Manifest/Generierungen/Checks/Ratings -> summary, Paarvergleiche,
   Markdown-Bericht (vollständig aus gespeicherten Artefakten reproduzierbar)
+- check/report: zusätzlich menschenlesbare Rohausgaben in derived/ausgaben.csv
 
 Mock-/Fixture-Auskünfte (execution_source != live_tutor_api) fließen
 standardmäßig nicht in fachliche Qualitätskennzahlen ein.
@@ -442,6 +443,81 @@ def _field_summary(values: List) -> dict:
     }
 
 
+AUSGABEN_FILE = "ausgaben.csv"
+
+# Menschenlesbare Rohausgaben (Semikolon-CSV). Kein Ersatz für
+# summary.csv/report.md: die enthaelt ausschliesslich live_tutor_api.
+AUSGABEN_COLUMNS = [
+    "job_id", "attempt_id", "session_id", "turn_index", "repetition",
+    "case_id", "task_instance_id", "question_id", "profile_id", "condition_id",
+    "level_mode", "start_hint_level", "requested_hint_level",
+    "effective_hint_level", "baseline_hint_level", "stage", "policy_mode",
+    "execution_source", "outcome", "model", "question_text",
+    "student_answer", "current_message", "hint", "diagnosis_hypothesis",
+    "duration_ms", "started_at_utc", "safe_error",
+]
+
+
+def export_ausgaben_csv(run_dir: Path) -> dict:
+    """Schreibt alle gespeicherten Ausgaben als menschenlesbare CSV.
+
+    Die Datei ist ein Roh-Export jedes Gespeicherten Versuchs (auch
+    fehlgeschlagene und Demo-Ausgaben, mit expliziter execution_source- und
+    outcome-Spalte). Fachliche Kennzahlen bleiben davon getrennt:
+    summary.csv/report.md/paired_comparisons.csv werten nur die neueste
+    erfolgreiche live_tutor_api-Antwort je Job aus.
+    """
+    # Bewusst Rohjournal: alle Versuche inkl. Demo/Fehlversuche, nicht die
+    # live-gefilterten Kernkennzahlen von _load_run_core.
+    generations = _read_jsonl(run_dir / GENERATIONS_FILE)
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    rows: List[dict] = []
+    for record in generations:
+        returned = record.get("returned") or {}
+        payload = record.get("request_payload") or {}
+        stack = payload.get("stack") or record.get("stack_context") or {}
+        rows.append({
+            "job_id": record.get("job_id", ""),
+            "attempt_id": record.get("attempt_id", ""),
+            "session_id": record.get("session_id", ""),
+            "turn_index": record.get("turn_index", 0),
+            "repetition": record.get("repetition", ""),
+            "case_id": record.get("case_id", ""),
+            "task_instance_id": record.get("task_instance_id", ""),
+            "question_id": stack.get("question_id", "") or returned.get("question_id", ""),
+            "profile_id": record.get("profile_id", ""),
+            "condition_id": record.get("condition_id", manifest.get("condition_id", "default")),
+            "level_mode": record.get("level_mode", ""),
+            "start_hint_level": record.get("start_hint_level", ""),
+            "requested_hint_level": record.get("requested_hint_level", ""),
+            "effective_hint_level": _effective_level(record),
+            "baseline_hint_level": returned.get("baseline_hint_level", ""),
+            "stage": _stage(record),
+            "policy_mode": returned.get("policy_mode", ""),
+            "execution_source": record.get("execution_source", ""),
+            "outcome": record.get("outcome", ""),
+            "model": returned.get("model") or record.get("requested_model") or "",
+            "question_text": stack.get("question_text", ""),
+            "student_answer": stack.get("student_answer", ""),
+            "current_message": payload.get("message", ""),
+            "hint": returned.get("hint") or "",
+            "diagnosis_hypothesis": returned.get("diagnosis_hypothesis") or "",
+            "duration_ms": record.get("duration_ms", ""),
+            "started_at_utc": record.get("started_at_utc", ""),
+            "safe_error": record.get("safe_error") or "",
+        })
+    derived_dir = run_dir / DERIVED_DIR
+    derived_dir.mkdir(parents=True, exist_ok=True)
+    path = derived_dir / AUSGABEN_FILE
+    # Menschengerechte Tabelle: Semikolon + BOM (Excel), Kopfzeile auch leer.
+    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=AUSGABEN_COLUMNS, delimiter=";")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+    return {"path": str(path), "ausgaben_rows": len(rows)}
+
+
 def build_report(run_dir: Path) -> dict:
     """Aggregiert technisches Ergebnis, Checks und Ratings offline."""
     manifest, generations, checks, ratings = _load_run_core(run_dir)
@@ -629,6 +705,7 @@ def build_report(run_dir: Path) -> dict:
 
     _write_csv(derived_dir / "summary.csv", summary_rows)
     _write_csv(derived_dir / "paired_comparisons.csv", paired_rows)
+    ausgaben = export_ausgaben_csv(run_dir)
     report_path = derived_dir / "report.md"
     report_path.write_text(
         _render_report(manifest, coverage, outcome_counts, durations,
@@ -640,6 +717,8 @@ def build_report(run_dir: Path) -> dict:
         "paired_rows": len(paired_rows),
         "coverage": coverage,
         "report_path": str(report_path),
+        "ausgaben_path": ausgaben["path"],
+        "ausgaben_rows": ausgaben["ausgaben_rows"],
     }
 
 

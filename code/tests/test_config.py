@@ -249,3 +249,24 @@ def test_evaluation_configuration_does_not_select_implicit_judge(
     assert values["EVALUATION_API_ENABLED"] is True
     assert values["EVALUATION_API_TOKEN"] == "offline-test-token"
     assert values["EVALUATION_JUDGE_MODEL"] == ""
+
+
+def test_config_fails_fast_when_env_file_exists_without_dotenv(monkeypatch):
+    # Regression: Fehlendes python-dotenv mit vorhandener code/.env ist keine
+    # still begrenzte Konfiguration, sondern ein klarer Startfehler.
+    env_file = config.BASE_DIR / ".env"
+    if not env_file.exists():
+        pytest.skip("Kein lokales .env im Arbeitsbereich")
+
+    import builtins
+
+    real_import = builtins.__import__
+
+    def _without_dotenv(name, *args, **kwargs):
+        if name == "dotenv":
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _without_dotenv)
+    with pytest.raises(RuntimeError, match="python-dotenv ist nicht installiert"):
+        runpy.run_path(str(config.__file__))

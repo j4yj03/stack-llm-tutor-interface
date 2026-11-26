@@ -156,15 +156,19 @@ def cmd_run(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     """Führt automatische Prüfungen über gespeicherte Antworten aus."""
     from evaluation.checks import run_checks_for_run
+    from evaluation.report import export_ausgaben_csv
 
     try:
         result = run_checks_for_run(Path(args.run_dir))
+        ausgaben = export_ausgaben_csv(Path(args.run_dir))
     except (RunnerError, FileNotFoundError, OSError) as error:
         return _fail(str(error))
     print(
         "Checks geschrieben: " + result["path"]
         + " · Datensätze: " + str(result["records"])
         + " · fehlgeschlagen: " + str(result["failed"])
+        + " · Ausgaben-CSV: " + ausgaben["path"]
+        + " (" + str(ausgaben["ausgaben_rows"]) + " Datensätze)"
     )
     return 0
 

@@ -1,3 +1,69 @@
+import os
+
+# Hermetische Tests: Tests dürfen nicht von der Entwickler-.env oder
+# Shell-/IDE-Exports beeinflusst werden. Diese dokumentierten Defaults
+# werden with force-set (nicht setdefault) festgenagelt und müssen VOR dem
+# ersten App-Import stehen, damit app.config sie beim Modulladen wählt.
+_TEST_ENV_DEFAULTS = {
+    "LLM_API_MODE": "saia",
+    "LLM_BASE_URL": "https://chat-ai.academiccloud.de/v1",
+    "LLM_API_KEY": "",
+    "LLM_MODEL": "qwen3.8-27b",
+    "LLM_ALLOWED_MODELS": "",
+    "LLM_TEMPERATURE": "0.2",
+    "LLM_MAX_TOKENS": "400",
+    "LLM_TIMEOUT": "180",
+    "LLM_RETRY_DELAY": "2",
+    "LLM_DISABLE_THINKING": "1",
+    "MAX_STUDENT_ANSWER_LENGTH": "2000",
+    "MAX_QUESTION_TEXT_LENGTH": "5000",
+    "MAX_CHAT_MESSAGE_LENGTH": "2000",
+    "MAX_HISTORY_MESSAGES": "12",
+    "MAX_HINT_LEVEL": "4",
+    "CONTEXT_OPTIONS": (
+        "question_text,student_answer,diagnosis_code,prt_feedback,"
+        "learning_goals,solution_steps,final_answer,chat_history"
+    ),
+    "TUTOR_STAGE0_CONTEXT_OPTIONS": (
+        "question_text,student_answer,learning_goals,math_rules,chat_history"
+    ),
+    "TUTOR_RULES_ID": "default-policy",
+    "TUTOR_START_LEVEL": "1",
+    "TUTOR_START_MODE": "fixed",
+    "TUTOR_DIAGNOSIS_MODE": "provided",
+    "TUTOR_POLICY_MODE": "tutor",
+    "TUTOR_RESPONSE_FORMAT": "text",
+    "TUTOR_ASK_ACTIVATING_QUESTION": "1",
+    "TUTOR_HIDE_HINT_LEVEL": "1",
+    "TUTOR_ENFORCE_WORD_LIMIT": "1",
+    "TUTOR_LATEX_NOTATION": "1",
+    "TUTOR_ADAPTIVE_ENABLED": "0",
+    "TUTOR_ADAPTIVE_AFTER_SECONDS": "120",
+    "TUTOR_ADAPTIVE_STEP": "1",
+    "TUTOR_ADAPTIVE_MAX_LEVEL": "4",
+    "TUTOR_ADAPTIVE_CONFUSION_PHRASES": (
+        "ich verstehe nicht,keine ahnung,ich weiss nicht,no idea"
+    ),
+    "HINT_LEVELS_PATH": "config/hint_levels.json",
+    "DEBUG_MODE": "1",
+    "EVALUATION_API_ENABLED": "0",
+    "EVALUATION_API_TOKEN": "",
+    "EVALUATION_JUDGE_MODEL": "",
+    "EVALUATION_JUDGE_TEMPERATURE": "0.0",
+    "EVALUATION_JUDGE_MAX_TOKENS": "1200",
+}
+for _name, _value in _TEST_ENV_DEFAULTS.items():
+    os.environ[_name] = _value
+# Individuelle Stufen-/Policy-Overrides dürfen Tests nie erreichen.
+for _level in range(33):
+    for _field in (
+        "NAME", "GOAL", "MAX_WORDS", "MAX_SOLUTION_STEPS",
+        "INCLUDE_SOLUTION_STEPS", "INCLUDE_FINAL_ANSWER",
+        "MAY_INCLUDE", "MUST_NOT_INCLUDE",
+    ):
+        os.environ.pop(f"TUTOR_LEVEL_{_level}_{_field}", None)
+os.environ.pop("TUTOR_HINT_POLICY_JSON", None)
+
 import json
 from pathlib import Path
 

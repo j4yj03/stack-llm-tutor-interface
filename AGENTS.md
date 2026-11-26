@@ -1156,7 +1156,10 @@ events.jsonl, generations.jsonl
 checks.jsonl
 reviews/review_packet.csv, reviews/review_mapping.json, reviews/ratings.jsonl
 derived/summary.csv, derived/paired_comparisons.csv, derived/report.md
-derived/ausgaben.csv, derived/pruefbefunde.csv, derived/*.png     # notebook exports
+derived/ausgaben.csv      # readable raw outputs of all attempts (incl. demo/failed,
+                          # with execution_source/outcome columns); written by
+                          # check/report and the notebook export cell; not a metric
+derived/pruefbefunde.csv, derived/*.png     # notebook exports
 reviews/judge/<ID>/manifest.json, inputs/, runtime_configuration.json
 reviews/judge/<ID>/events.jsonl, judgements.jsonl, derived/       # never human ratings
 ```

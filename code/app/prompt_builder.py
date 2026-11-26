@@ -165,6 +165,7 @@ NICHT ERLAUBT:
         authoritative_prt = diagnosis_source in {"prt", "stack", "stack_prt"}
 
         if options.include_question_text:
+            # Kontextoption "question_text": Aufgabenblock im Prompt.
             self._add_section(
                 sections,
                 "AUFGABENSTELLUNG",
@@ -176,6 +177,8 @@ NICHT ERLAUBT:
             )
 
         if options.include_student_answer:
+            # Kontextoption "student_answer": nicht vertrauenswuerdig; bewusst
+            # isoliert in <student_answer>, nie im System-Role (Prompt-Injection).
             self._add_section(
                 sections,
                 "STUDIERENDENANTWORT",
@@ -190,6 +193,8 @@ NICHT ERLAUBT:
             options.include_diagnosis_code
             and stack.diagnosis_code
         ):
+            # Kontextoption "diagnosis_code": bereitgestellter Stack-Fehlercode;
+            # Label nur mit verifizierter Herkunft PRT-namig (keine Behauptung).
             self._add_section(
                 sections,
                 "PRT-DIAGNOSECODE" if authoritative_prt else "BEREITGESTELLTE DIAGNOSE",
@@ -200,6 +205,8 @@ NICHT ERLAUBT:
             options.include_prt_feedback
             and stack.prt_feedback
         ):
+            # Kontextoption "prt_feedback": Feedbacktext; Label nur mit
+            # verifizierter Herkunft PRT-namig (keine Beweisbehauptung).
             self._add_section(
                 sections,
                 "PRT-FEEDBACK" if authoritative_prt else "BEREITGESTELLTES FEEDBACK",
@@ -210,6 +217,8 @@ NICHT ERLAUBT:
             options.include_score
             and stack.score is not None
         ):
+            # Kontextoption "score": Stack-Score; nur echter Wert (auch 0.0),
+            # unabhaengig vom Diagnosemodus.
             self._add_section(
                 sections,
                 "STACK-SCORE",
@@ -217,6 +226,7 @@ NICHT ERLAUBT:
             )
 
         if options.include_learning_goals:
+            # Kontextoption "learning_goals": fachliche Lernziele.
             self._add_section(
                 sections,
                 "LERNZIELE",
@@ -226,6 +236,8 @@ NICHT ERLAUBT:
             )
 
         if options.include_math_rules:
+            # Kontextoption "math_rules": mathematische Regeln;
+            # lokales Task-JSON unterstuetzt das Feld bewusst nicht.
             self._add_section(
                 sections,
                 "MATHEMATISCHE REGELN",
@@ -238,6 +250,9 @@ NICHT ERLAUBT:
             options.include_solution_steps
             and level["include_solution_steps"]
         ):
+            # Doppelte Freigabe (Teil 1/2): Kontextoption "solution_steps" UND
+            # Stufenfreigabe der aktiven HintPolicy muessen beide true sein;
+            # bleibt in jedem Modus (tutor/general) verpflichtend.
             steps = stack.solution_steps[:level["max_solution_steps"]]
             if stack.final_answer and not (
                 options.include_final_answer and level["include_final_answer"]
@@ -260,6 +275,8 @@ NICHT ERLAUBT:
             and level["include_final_answer"]
             and stack.final_answer
         ):
+            # Doppelte Freigabe (Teil 2/2): Kontextoption "final_answer" UND
+            # Stufenfreigabe; kein Abschnitt kann diese Rechte umgehen.
             self._add_section(
                 sections,
                 "MUSTERLÖSUNG",
@@ -267,6 +284,8 @@ NICHT ERLAUBT:
             )
 
         if current_message is not None:
+            # Isolierte aktuelle Nachricht; bleibt sichtbar, auch wenn
+            # Historie deaktiviert oder durch das Stage-0-Cap gekappt ist.
             self._add_section(
                 sections,
                 "AKTUELLE NACHRICHT",
@@ -288,6 +307,10 @@ NICHT ERLAUBT:
         ]
 
         if options.include_chat_history:
+            # Kontextoption "chat_history": serverseitig gespeicherte Historie
+            # (nur user/assistant). Bei deaktivierter Historie bzw. Stage-0-Cap
+            # bleibt nur die isolierte <current_message> sichtbar; die aktuelle
+            # Nachricht wird hier nicht doppelt eingereiht.
             messages.extend(
                 {
                     "role": message["role"],

@@ -543,6 +543,7 @@ events.jsonl, generations.jsonl                  Generatorstarts, Fehler und tat
 checks.jsonl                                    pass/fail/inconclusive/not_applicable
 reviews/review_packet.csv, review_mapping.json   Neutraler Humanbogen und verborgenes Mapping
 reviews/ratings.jsonl                            Nur validierte menschliche Ratings
+derived/ausgaben.csv                             Menschenlesbare Rohausgaben aller Versuche (auch Demo/Fehlversuche, mit execution_source- und outcome-Spalte); keine Forschungskennzahl
 derived/summary.csv, paired_comparisons.csv, report.md  Generator-/Humanreport
 reviews/judge/<ID>/manifest.json, inputs/         Unveraenderliche Judgeplanung und Targets
 reviews/judge/<ID>/runtime_configuration.json     Separat beobachtete Judgeidentitaet
@@ -558,7 +559,12 @@ Sourcecodekopien. Judge- und aktuelle Runs verlangen passende Quellen/Inputs;
 bei Aenderungen neue Runs anlegen, nicht gespeicherte Hashes reparieren.
 
 `report.py` verwendet nur neueste erfolgreiche Liveantworten je Job fuer
-Content, alle gescheiterten Attempts bleiben technisch. Humanratings werden
+Content, alle gescheiterten Attempts bleiben technisch. `check` und `report`
+schreiben zusaetzlich immer `derived/ausgaben.csv` (Notebook-Exportzelle
+nutzt dieselbe Funktion): menschenlesbare Rohausgaben aller gespeicherten
+Versuche, inklusive Demo-/Fehlversuche mit `execution_source`- und
+`outcome`-Spalte. Diese Datei ist ein Roh-Export und keine Kennzahl; die
+Fachkennzahlen bleiben ausschliesslich `live_tutor_api`. Humanratings werden
 als `rating_source="human"` getrennt gehalten; als Judge deklarierte Ratings
 werden nicht in menschliche CSVs importiert. Teilrating, leerer Wert,
 Unsicherheit und Nichtanwendbarkeit erhalten eigene n/N; keine kompensierende
