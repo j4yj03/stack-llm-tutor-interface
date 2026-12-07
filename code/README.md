@@ -1,6 +1,6 @@
 # Anwendungsordner `code/`
 
-Stand: 2026-10-02. Prototyp fuer Moodle/STACK mit konfigurierbarer Tutorpolicy
+Stand: 2026-12-07. Prototyp fuer Moodle/STACK mit konfigurierbarer Tutorpolicy
 und kontrollierten empirischen Vergleichen. Diese Beschreibung dokumentiert
 die Implementierung, nicht die Konfiguration einer laufenden Installation.
 
@@ -100,6 +100,12 @@ python -m pip install -r requirements-evaluation.txt
 python -m jupyterlab evaluation/notebooks/testbench.ipynb
 ```
 
+Für die manuelle Bewertungsrunde überträgt
+`evaluation/notebooks/manuelle_runde.ipynb` die Studierendenantworten aus dem
+Bewertungsarbeitsbuch interaktiv je Hilfestufe an den Tutor und schreibt die
+Antworten zurück in die Excel (Standard `MODE='demo'`: Trockenlauf ohne Netz
+und ohne Dateiänderungen).
+
 Das Notebook startet als Offline-Demo mit Taskbeispielen und Levels 0/1.
 Die Konfigurationszellen bieten Bedingung, Startwahl, Skript, Config-Snapshot
 und separate Generator-/Judge-Gates. Das ist keine Aussage ueber aktuelle
@@ -116,6 +122,13 @@ Sie bleiben `draft/pending`, ohne STACK-Score oder Seed. Live-Ergebnisse auf
 ihnen sind empirische kontrollierte Hypothesen, keine Verifizierung der PRTs
 oder Nachweise fuer Lernwirksamkeit. Handgeschriebene Offline-Demos tragen
 keine Forschungskennzahlen bei.
+
+Zusaetzlich gibt es den Realversuchspfad: `cases-from-export` erfasst reale
+Klausurversuche (Provenance `real_attempt`, Score aus tatsaechlichen
+Klausurpunkten, Referenz bleibt `pending`), und `manual-export` erzeugt
+manuelle Bewertungsarbogen im AZ-Layout. Details und Kommandos:
+[evaluation/README.md](evaluation/README.md); Hintergrund:
+[../docs/eval/auswertung_erstantworten_AZ.md](../docs/eval/auswertung_erstantworten_AZ.md).
 
 Optionale Zweitmodellratings laufen ueber `POST /api/evaluation/judge`, nie
 direkt vom Client zum Provider. Server: `EVALUATION_API_ENABLED=0` als Default,

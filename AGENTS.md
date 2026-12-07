@@ -118,13 +118,18 @@ stack-llm-tutor-interface/
 │   │   ├── checks.py
 │   │   ├── report.py
 │   │   ├── task_cases.py
+│   │   ├── real_cases.py
+│   │   ├── manual_export.py
 │   │   ├── judge.py
 │   │   ├── __main__.py
 │   │   ├── data/                   # cases JSONL and context profiles
 │   │   ├── experiments/            # explicit conditions; older protocol-1 presets
 │   │   ├── notebooks/
 │   │   │   ├── testbench.ipynb
-│   │   │   └── auswertung.ipynb
+│   │   │   ├── manuelle_runde.ipynb
+│   │   │   ├── llm_bewertung.ipynb
+│   │   │   ├── auswertung.ipynb
+│   │   │   └── README.md
 │   │   ├── imports/                # raw exports, git-ignored
 │   │   ├── runs/                   # run artifacts, git-ignored
 │   │   ├── rubric.md
@@ -137,6 +142,7 @@ stack-llm-tutor-interface/
 │   ├── schemas/stack_ai_tutor_task.schema.json
 │   ├── tasks/
 │   │   ├── ableitung_kettenregel_exp_001.json
+│   │   ├── ableitung_kettenregel_cos_002.json
 │   │   └── ableitung_produktregel_001.json
 │   ├── tests/
 │   ├── requirements.txt
@@ -146,6 +152,13 @@ stack-llm-tutor-interface/
 │   └── README.md
 ├── docs/
 │   ├── evaluation_protocol.md
+│   ├── eval/                       # manual evaluation material and analyses
+│   │   ├── auswertung_erstantworten_AZ.md
+│   │   ├── manual_zu_automatisch.md
+│   │   ├── automatisierung_realplan.md
+│   │   ├── manuell.xlsx
+│   │   ├── manuell_erstantworten/  # review workbooks (AZ layout + real Klausur)
+│   │   └── kettenregel_klausur2_wise25_26/  # authorized attempt export + hypotheses
 │   ├── expose/
 │   ├── literatur/                  # PDFs and literature notes
 │   └── README.md
@@ -166,6 +179,10 @@ Current documentation:
 - Configuration/overrides: `code/config/README.md`, `code/.env.example`
 - Evaluation design: `docs/evaluation_protocol.md` (`eval-protocol-2`)
 - Evaluation usage and ratings: `code/evaluation/README.md`, `code/evaluation/rubric.md`
+- Manual evaluation: `docs/eval/auswertung_erstantworten_AZ.md`,
+  `docs/eval/manual_zu_automatisch.md`, `docs/eval/automatisierung_realplan.md`
+- LLM rating of the real round: `docs/eval/auswertung_llm_bewertung_realrunde.md`
+- Prompt composition: `docs/prompt_datenquellen.md`
 - Moodle field integration: `code/moodle/README.md`
 - Research documents: `docs/expose/expose_4.pdf`, `docs/literatur/literatur.md`
 
@@ -212,6 +229,7 @@ POST /api/tutor/{chat_id}/message
 GET  /api/tutor/{chat_id}/history
 GET  /api/evaluation/config     # opt-in, authenticated, no provider operation
 POST /api/evaluation/judge      # opt-in, authenticated second-model review
+POST /api/evaluation/manual-judge  # opt-in, authenticated manual-scale (0-5) review
 ```
 
 Do not remove or rename these routes without updating tests, documentation, templates, and Moodle integration.
@@ -477,13 +495,15 @@ success; user questions may already be stored on failure. Baseline never advance
 
 ### `app/evaluation_api.py`
 
-`GET /api/evaluation/config` and `POST /api/evaluation/judge` are disabled by
-default (404). Enabled routes require `X-Evaluation-Token`, checked against
-server `EVALUATION_API_TOKEN`; missing/wrong credentials give 401. Client
+`GET /api/evaluation/config`, `POST /api/evaluation/judge` and
+`POST /api/evaluation/manual-judge` are disabled by default (404). Enabled
+routes require `X-Evaluation-Token`, checked against server
+`EVALUATION_API_TOKEN`; missing/wrong credentials give 401. Client
 environment is `TUTOR_EVALUATION_TOKEN`, not a provider API key. The same guard
 protects JSON follow-up simulation fields (`simulation_elapsed_seconds` finite
 `0..86400`, optional `confusion_signal`). Ordinary tutor/debug routes remain
 unauthenticated; evaluation auth is not complete production access control.
+The config route also reports `manual_judge_rule_id`.
 
 The optional judge uses `judge-rubric-1.0-v2`, bounded strict requests/results,
 explicit allowlisted alias and separate judge generation parameters. Inputs
@@ -496,6 +516,14 @@ unknown; a follow-up answer does not inherit the initial reference verdict.
 No chat creation or DB mutation in the judge router. Tooling requires a judge
 alias different from every saved generator alias; alias difference is not proof
 of independent weights. Keep human and judge ratings/artifacts separate.
+
+`POST /api/evaluation/manual-judge` is a separate, clearly labeled manual-scale
+rubric (`manual-judge-1.0`) for the manual review workbook: same auth and
+judge-model gating, but the output is exactly `{"bewertung": 0..5,
+"begruendung": string}` per the manual round convention (anchors documented in
+`docs/eval/auswertung_erstantworten_AZ.md`). It is a calibration artifact:
+never a rubric-1.0 rating, never pooled with human 0-5 values, never imported
+into `ratings.jsonl` or research reports.
 
 ---
 
@@ -940,8 +968,11 @@ chats on the server, so use an isolated Tutor instance with its own database.
 | `checks.py` | Actual prompt/option checks, word limits, level mentions, limited disclosure detection |
 | `report.py` | Neutral human review CSV, validated rating import, condition/phase/turn-aware reports and `compare_runs` |
 | `task_cases.py` | Offline case derivation from explicit authored task examples, never STACK/PRT evidence |
+| `real_cases.py` | Offline import of real authorized exam attempts (response_origin `real_attempt`, actual STACK scores, reference stays `pending`; hypotheses live only in `evaluation_only`/display artifacts, never in tutor payloads) |
+| `manual_export.py` | Offline XLSX review-workbook generator in the AZ layout, observed context/system prompt copied from a template workbook, CAS notation from the export |
+| `manual_judge.py` | Manual-scale (0-5 + reason) LLM rating of the review workbook through the protected `manual-judge` route; offline plan/headers only, live gated by `--execute-live` and the client token |
 | `judge.py` | Offline judge preparation, independent live gate, separate model ratings/reports and optional human disagreements |
-| `__main__.py` | CLI: `cases-from-tasks`, `validate`, `plan`, `run`, `check`, `review-export`, `review-import`, `report`; no judge subcommands |
+| `__main__.py` | CLI: `cases-from-tasks`, `cases-from-export`, `manual-export`, `manual-judge`, `validate`, `plan`, `run`, `check`, `review-export`, `review-import`, `report`; no judge subcommands |
 
 #### Cases and research readiness
 
@@ -974,6 +1005,9 @@ Task-derived cases retain `draft`, `synthetic_fixture`, pending mathematics/
 diagnosis and `score=None`, `seed=None`. They need both explicit
 `allow_task_derived_cases=true` and `allow_unverified_cases=true`.
 These are valid controlled empirical conditions, not verification opt-ins.
+The third task `ableitung_kettenregel_cos_002` mirrors the deployed Klausur
+instance without `evaluation_examples`; its real attempts enter through
+`cases-from-export` instead.
 
 The function, error and reference must not be inferred from an LLM answer.
 Tasks without `evaluation_examples` contribute no cases. Schema validity does
@@ -1015,6 +1049,8 @@ All ten flags in `PROFILE_FLAG_NAMES` must be explicit and kept in sync with
 | Profile | Additional context compared with `base` |
 |---|---|
 | `base` | Task and student answer only |
+| `base_score` | Actual score only (real-deployment condition without feedback text) |
+| `base_score_feedback` | Score plus feedback text, no diagnosis code (real-deployment with generic PRT feedback) |
 | `diagnosis` | Diagnosis code |
 | `feedback` | Feedback text without diagnosis code |
 | `diagnosis_feedback` | Diagnosis and feedback |
@@ -1022,7 +1058,9 @@ All ten flags in `PROFILE_FLAG_NAMES` must be explicit and kept in sync with
 | `steps` | Knowledge plus solution steps; separate level-3 comparison |
 | `solution` | Steps plus reference answer; separate level-4 comparison |
 
-Score and history are false in the fixed profiles. Notebook `custom` permits
+History is false in the fixed profiles. Score is a real observed value in the
+`base_score`/`base_score_feedback` profiles and false in the other fixed
+profiles. Notebook `custom` permits
 an explicit exploratory field selection. Enabled score requires an actual
 value (`0.0` is valid); steps require both reference steps and the guard answer.
 Missing required fields exclude that condition, never silently reduce context.
@@ -1420,6 +1458,10 @@ tests/
 ├── test_tutor_regression.py      # external, integration marker
 ├── test_evaluation_corpus.py
 ├── test_task_cases.py
+├── test_evaluation_real_cases.py
+├── test_evaluation_manual_export.py
+├── test_manual_roundtrip_notebook.py
+├── test_evaluation_manual_judge.py
 ├── test_evaluation_conditions.py
 ├── test_evaluation_runner.py
 ├── test_evaluation_checks.py
@@ -1494,6 +1536,14 @@ testing the full notebook workflow. These tests must remain entirely offline:
 - Planning: deterministic grids, frozen selected inputs, no changed run reuse
 - Task-derived bank: 15 authored cases, explicit function/reference matching,
   pending labels, separate opt-ins, no invented score/seed and core API-source normalization
+- Real-attempt import: score/status mapping from the authorized export, empty
+  attempts skipped with explicit report, real provenance, pending verification,
+  deterministic 4+4 control selection, mixed-reference/status fail-fast
+- Manual workbook: AZ layout, byte-identical template context/system prompt,
+  CAS notation, control marking, empty-attempt warning sheets, overwrite guard
+- Manual-scale judge: separate 0-5 rubric identity, hint-hash/stage validation,
+  required reason, auth/model gating, client writes only empty LLM columns
+  unless overwritten, rate-limit abort, no research-metric contamination
 - Runner: explicit live gate, attempt journal before dispatch, known failures,
   ambiguity blocking retries, 4/2 weighted budget reconstruction across generator/
   judge journals, remote configuration drift, blocked dependent turns and no failed-message replay
@@ -1507,6 +1557,15 @@ testing the full notebook workflow. These tests must remain entirely offline:
   rule settings evidence and unknown visibility when real prompts are missing
 - Notebook: output-free committed cells, offline Run All from its own
   directory, analysis using only snapshots, mocked live/rating/report roundtrip
+
+`notebooks/manuelle_runde.ipynb` is the interactive manual-round helper: it
+reads the AZ-layout workbook, submits answers per selected hint level through
+`POST /api/tutor/start` with the sheet's own context flags, and writes the
+tutor answer into the level row. It never touches the rating/reason columns,
+never overwrites filled answer cells without an explicit flag, makes a backup
+before the first write, and logs live calls in `tutor_log.csv`. Demo mode is
+the committed default and performs no network or file writes; tests exercise
+the roundtrip with a mocked transport and temporary workbook copies.
 
 `test_evaluation_notebook.py` executes trusted repository code cells and uses
 temporary run directories. Optional notebook/SymPy dependencies can produce
@@ -1591,7 +1650,8 @@ library features against the reference environment.
 `requirements.txt` pins the main runtime dependencies; `pytest` and `httpx`
 are not pinned, and Pydantic 2 is brought in by FastAPI. The evaluation file
 explicitly requires Pydantic 2 and adds JupyterLab, widgets, pandas,
-matplotlib, SymPy, jsonschema, nbformat, and nbclient using version ranges. Neither file
+matplotlib, SymPy, jsonschema, nbformat, nbclient, and openpyxl (manual
+XLSX review workbooks) using version ranges. Neither file
 is a complete environment lock; do not claim bit-for-bit dependency reproducibility.
 
 ### Type annotations
@@ -1859,6 +1919,8 @@ Run the offline evaluation/notebook tests:
 ```bash
 python -m pytest tests/test_tutor_rules.py tests/test_task_cases.py \
     tests/test_runtime_config.py tests/test_evaluation_corpus.py \
+    tests/test_evaluation_real_cases.py tests/test_evaluation_manual_export.py \
+    tests/test_manual_roundtrip_notebook.py \
     tests/test_evaluation_conditions.py tests/test_evaluation_runner.py \
     tests/test_evaluation_checks.py tests/test_evaluation_report.py \
     tests/test_evaluation_judge.py tests/test_evaluation_notebook.py \
@@ -1883,6 +1945,12 @@ offline `cases-from-tasks --tasks-dir tasks --output <new-jsonl-path>` exports
 only hypotheses; pass that file explicitly with `--cases` and use a separately
 validated protocol-2 experiment. The supplied rule/start/adaptation comparison
 presets are offline-valid pilot plans, not completed empirical studies.
+
+For real authorized exam attempts, offline
+`cases-from-export --export <klausur-json> --task <task-json> --function "f(x)=..."`
+records actual STACK scores with `real_attempt` provenance (reference stays
+`pending`), and `manual-export --cases <jsonl> --output <xlsx>` generates the
+manual review workbook in the AZ layout; see `code/evaluation/README.md`.
 
 The plan command requires a new empty run directory. A planned run never
 starts itself. Only when a live batch has been explicitly authorized:

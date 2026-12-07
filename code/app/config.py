@@ -151,6 +151,7 @@ DEFAULT_ALLOWED_MODELS: Set[str] = {
     "openai-gpt-oss-120b",
     "mistral-medium-3.5-128b",
     "glm-4.7",
+    "glm-5.3-flash",
     "meta-llama-3.1-8b-instruct"
 }
 

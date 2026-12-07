@@ -24,14 +24,9 @@ DEFAULT_SCHEMA_PATH = (
 )
 
 
-def _validated_tasks(
-    tasks_dir: Path, schema_path: Optional[Path] = None
-) -> List[Tuple[Path, dict]]:
-    if not tasks_dir.is_dir():
-        raise CorpusError("Task directory not found: " + str(tasks_dir))
-    paths = sorted(tasks_dir.glob("*.json"))
-    if not paths:
-        raise CorpusError("No task JSON files found in " + str(tasks_dir))
+def _load_task_validator(
+    schema_path: Optional[Path] = None,
+) -> Draft202012Validator:
     schema_path = DEFAULT_SCHEMA_PATH if schema_path is None else schema_path
     try:
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
@@ -40,32 +35,57 @@ def _validated_tasks(
         raise CorpusError(
             "Invalid task schema " + str(schema_path) + ": " + str(error)
         ) from error
-    validator = Draft202012Validator(schema)
+    return Draft202012Validator(schema)
+
+
+def load_validated_task(
+    path: Path, schema_path: Optional[Path] = None
+) -> dict:
+    """Validate a single task file against the task JSON Schema (offline).
+
+    Reuse this loader for every new corpus source; do not add a second,
+    weaker task-validation path.
+    """
+    if not path.is_file():
+        raise CorpusError("Task file not found: " + str(path))
+    validator = _load_task_validator(schema_path)
+    try:
+        task = json.loads(path.read_text(encoding="utf-8"))
+        validator.validate(task)
+    except SchemaValidationError as error:
+        location = ".".join(str(part) for part in error.absolute_path) or "<root>"
+        raise CorpusError(
+            "Invalid task " + str(path) + " at " + location + ": " + error.message
+        ) from error
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise CorpusError(
+            "Invalid task JSON " + str(path) + ": " + str(error)
+        ) from error
+    template = task.get("question_text_template")
+    if template is not None and "{funktion}" not in template:
+        raise CorpusError(
+            "question_text_template in " + str(path)
+            + " must contain {funktion}"
+        )
+    return task
+
+
+def _validated_tasks(
+    tasks_dir: Path, schema_path: Optional[Path] = None
+) -> List[Tuple[Path, dict]]:
+    if not tasks_dir.is_dir():
+        raise CorpusError("Task directory not found: " + str(tasks_dir))
+    paths = sorted(tasks_dir.glob("*.json"))
+    if not paths:
+        raise CorpusError("No task JSON files found in " + str(tasks_dir))
     tasks: List[Tuple[Path, dict]] = []
     question_ids = set()
     for path in paths:
-        try:
-            task = json.loads(path.read_text(encoding="utf-8"))
-            validator.validate(task)
-        except SchemaValidationError as error:
-            location = ".".join(str(part) for part in error.absolute_path) or "<root>"
-            raise CorpusError(
-                "Invalid task " + str(path) + " at " + location + ": " + error.message
-            ) from error
-        except (OSError, UnicodeError, json.JSONDecodeError) as error:
-            raise CorpusError(
-                "Invalid task JSON " + str(path) + ": " + str(error)
-            ) from error
+        task = load_validated_task(path, schema_path)
         question_id = task["question_id"]
         if question_id in question_ids:
             raise CorpusError("Duplicate question_id in " + str(path) + ": " + question_id)
         question_ids.add(question_id)
-        template = task.get("question_text_template")
-        if template is not None and "{funktion}" not in template:
-            raise CorpusError(
-                "question_text_template in " + str(path)
-                + " must contain {funktion}"
-            )
         tasks.append((path, task))
     return tasks
 

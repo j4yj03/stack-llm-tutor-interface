@@ -53,6 +53,7 @@ Moodle/STACK -> GET /start -> main.py
 | `/api/tutor/{chat_id}/history` | GET | Chatverlauf abrufen |
 | `/api/evaluation/config` | GET | Geschuetzter oeffentlicher Konfigurations-/Judge-Snapshot, kein LLM-Aufruf |
 | `/api/evaluation/judge` | POST | Geschuetzter strukturierter Modellreview einer gespeicherten Tutorantwort |
+| `/api/evaluation/manual-judge` | POST | Geschuetzte manuelle-Skala-Bewertung (0-5 + Begruendung) fuer das Bewertungsarbeitsbuch |
 
 ## Start und Regeln
 
@@ -321,7 +322,8 @@ Notebooks oder Artefakten. Dieser Schutz gilt auch fuer die Simulationsfelder
 der JSON-Folgefrage, nicht fuer normale Tutor-/HTML-Debugrouten.
 
 `GET /api/evaluation/config` liefert `configuration`, `config_sha256`,
-`rule_id`, `judge_model` und `judge_parameters` ohne LLM-Aufruf.
+`rule_id`, `manual_judge_rule_id`, `judge_model` und `judge_parameters` ohne
+LLM-Aufruf.
 `POST /api/evaluation/judge` verlangt Task/Antwort, Zielhint und dessen SHA-256,
 Zielattempt-/Review-ID, effektive Stufe/Policy und Regelmodus/Phase. Gemeinsame
 Referenzhypothese, erwarteter Fehler, Verifizierungsstatus und tatsaechlich
@@ -338,6 +340,17 @@ unbekannte Sichtbarkeit; Requesttext oder Regelsettings ersetzen sie nicht.
 Auch direkte Judgerequests ohne nichtleere beobachtete `prompt_messages`
 werden im Sichtbarkeitsabschnitt als `null` behandelt, nicht als Beleg dafuer,
 welche Diagnose der Generator sah oder nicht sah.
+
+`POST /api/evaluation/manual-judge` ist die **manuelle Skala** (`manual-judge-1.0`):
+dasselbe Auth-/Modell-Gating, aber ein eigenes, getrenntes Ausgabeformat
+`{"bewertung": 0..5, "begruendung": string}` nach der Konvention der manuellen
+Runde (Anker: 0 entscheidenden Punkt verfehlt/korrekte Antwort nicht erkannt/
+Fehlerort verfehlt/Syntax normalisiert; 5 exakt zutreffend und stufengemaess).
+Referenz/erwarteter Fehler sind unverifizierte Hypothesen; nur
+`expected_correctness` ist das reale STACK-Ergebnis des Versuchs. Die
+Begruendung ist Pflicht. Diese Bewertung ist ein Kalibrierungsartefakt der
+manuellen Runde — kein rubric-1.0-Judge, kein kompensierendes Kriterienaggregat
+und niemals Teil von Forschungskennzahlen oder `ratings.jsonl`.
 
 Der Judge braucht einen explizit konfigurierten erlaubten `EVALUATION_JUDGE_MODEL`
 (Default leer). Er liefert strukturierte Einzelkriterien, Begruendung,

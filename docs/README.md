@@ -1,6 +1,6 @@
 # Ordner `docs/`
 
-**Status: Dokumentationswegweiser, 2026-10-02.** Der aktuelle empirische Entwurf
+**Status: Dokumentationswegweiser, 2026-12-07.** Der aktuelle empirische Entwurf
 steht in [eval-protocol-2](evaluation_protocol.md). Er beginnt ohne PRT mit
 kontrollierten synthetischen Aufgabenantworten und untersucht Kontext,
 Diagnosehypothesen, Tutorregeln, Generierung, Startstufen und Skriptadaptation.
@@ -13,6 +13,10 @@ Eine Referenzhypothese ist keine bereits verifizierte STACK-Bewertung.
 - [Architektur](softwarearchitektur.md): aktueller Nachtrag vor dem unveraenderten historischen Architekturentwurf.
 - [Literaturnotizen](literatur/literatur.md): zwei lokal gesichtete Kapitel, korrigierte PDF-Pagination und Grenzen der Uebertragung.
 - [Setup](../code/README.md), [App](../code/app/README.md), [Evaluation](../code/evaluation/README.md) und [Moodle-Snippets](../code/moodle/README.md): Bedienung und Implementierungsdetails. Alte Protokoll-/Presetangaben dort nicht automatisch als neue Studienbedingungen behandeln.
+- [Manuelle Evaluation](eval/auswertung_erstantworten_AZ.md): Auswertung der ausgefuellten Erstantworten (Stufe 0, 16 Faelle, 0/5-Dichotomie) und Folgerungen fuer die Realrunde.
+- [Automatisierungsplan](eval/automatisierung_realplan.md): naechste Schritte von der manuellen zur automatisierten Runde auf realen Klausurversuchen (Realkorpus, Arbeitsbuch, Kontrollen, Budget).
+- [LLM-Bewertung der Realrunde](eval/auswertung_llm_bewertung_realrunde.md): manuelle-Skala-Judge (`manual-judge-1.0`, `glm-5.3-flash`) ueber alle 155 Zeilen; Verteilungen je Stufe und STACK-Status, Truncation-Stoerfall.
+- [Prompt-Datenquellen](prompt_datenquellen.md): wie `hint_levels` und `diagnoses` in den Prompt fliessen; Mermaid-Diagramm aller Informationsquellen.
 
 Die Serverdefaults bleiben Start 1, `fixed`, `provided`, `tutor`, `text` und
 Adaptation aus, bis eine andere Bedingung explizit gewaehlt wird. Welche Regeln

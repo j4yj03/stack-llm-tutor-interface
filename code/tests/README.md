@@ -1,6 +1,6 @@
 # Ordner `code/tests/`
 
-Stand: 2026-10-02. Pytest-Suite des Prototyps. Konfiguration in `pytest.ini`
+Stand: 2026-12-07. Pytest-Suite des Prototyps. Konfiguration in `pytest.ini`
 (Marker `integration: Tests mit externen Diensten`).
 Serververtraege: [../app/README.md](../app/README.md); Parameter:
 [../config/README.md](../config/README.md); Evaluation:
@@ -51,6 +51,10 @@ sie verbrauchen echte LLM-Aufrufe.
 | `test_llm_integration.py` | **integration**: echter SAIA-Call liefert nichtleeren Hinweis |
 | `test_tutor_regression.py` | **integration**: Stufe-1-Hinweis enthüllt die Endlösung nicht (String-Gegenprüfung; symbolische Prüfung via STACK/Maxima ist geplant) |
 | `test_task_cases.py` | Authored Taskbeispiele, eindeutige IDs/Fehlerreferenzen, instanzpassende Ableitung, pending/synthetische Provenienz und keine erfundenen Scores/Seeds |
+| `test_evaluation_real_cases.py` | Reale Klausurversuche: Score-/Status-Mapping aus dem authorisierten Export, leere Versuche übersprungen, `real_attempt`-Provenance, pending-Referenz, deterministische 4+4-Kontrollauswahl, Fail-fast bei gemischten Referenzen/Status |
+| `test_evaluation_manual_export.py` | Bewertungsarbogen-Generator: AZ-Layout, byte-identischer Template-Kontext/Systemprompt, CAS-Notation, Kontrollmarkierung, Warnblaetter fuer leere Versuche, Overwrite-Schutz |
+| `test_evaluation_manual_judge.py` | Manuelle Skala: 0-5-Rubrikidentitaet, Hint-Hash-/Stufenvalidierung, Pflichtbegruendung, Auth-/Modell-Gating; Client schreibt nur leere LLM-Spalten (kein Overwrite ohne Flag), Rate-Limit-Abort und keine Forschungs-Kontamination |
+| `test_manual_roundtrip_notebook.py` | Manuelle-Runde-Notebook: Demo ohne Netz/Schreibzugriff, Live-Roundtrip mit gemocktem Transport (Stufenzeilen, Bewertungs-/Grund-Schutz, Duplikatschutz, Backup, Log), HTTP-Fehler ohne Schreibzugriff, Freigabe-Gate, reale Mappe read-only; ebenso `llm_bewertung.ipynb` (Demo offline, Live-Judge mit gemocktem Transport, Human-↔-LLM-Vergleich) |
 | `test_evaluation_corpus.py` | Strikte Faelle/Profile, Datenverfuegbarkeit und Referenz-/Payloadtrennung |
 | `test_evaluation_runner.py`, `test_evaluation_conditions.py` | Offlineplaene, Bedingungs-/Skripthashes, Live-Gate, Configpreflight/-drift, Turnabhaengigkeiten, gewichtetes Budget, Ambiguitaet und Resume |
 | `test_evaluation_checks.py` | Tatsaechliche Prompts/effektive Flags/aktive Policy, deaktivierte Regeln, Doppelguard und begrenzte sichere Symbolik |
@@ -99,7 +103,9 @@ sie verbrauchen echte LLM-Aufrufe.
 Fokussierte Offlinepruefung des Evaluationspfads aus `code/`:
 
 ```bash
-python -m pytest tests/test_task_cases.py tests/test_evaluation_corpus.py \
+python -m pytest tests/test_task_cases.py tests/test_evaluation_real_cases.py \
+    tests/test_evaluation_manual_export.py tests/test_manual_roundtrip_notebook.py \
+    tests/test_evaluation_corpus.py \
     tests/test_evaluation_conditions.py tests/test_evaluation_runner.py \
     tests/test_evaluation_checks.py tests/test_evaluation_report.py \
     tests/test_evaluation_judge.py tests/test_evaluation_notebook.py \

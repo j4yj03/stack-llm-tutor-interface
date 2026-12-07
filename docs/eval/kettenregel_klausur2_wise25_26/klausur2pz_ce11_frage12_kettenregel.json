@@ -1,0 +1,309 @@
+{
+  "test": "Klausur 2. PZ - online Teil",
+  "kurs": "CE11 Mathematik 1 (SL) - 1. Zug - WiSe2025/26",
+  "kurs_id": 56763,
+  "cmid": 2099215,
+  "frage": 12,
+  "fragename": "Ableitung Kettenregel (Kopie)",
+  "erzeugt": "2026-12-03T09:28:04",
+  "anzahl": 33,
+  "antworten": [
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-2*x*sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-2*x*sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*(2*x)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)*2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "2*x*-sin(x**2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "2*x*-sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "2*x*-sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Richtig",
+      "punkte": 1.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Nicht beantwortet",
+      "punkte": null,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Nicht beantwortet",
+      "punkte": null,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-2*sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-2*x*cos(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(2*x)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(2*x)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "-sin(x^2+1)+2*x",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "2*x*-cos(x*2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "2*x*cos(x^2+1)*(-sin(x^2+1))",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "2*x*cos(x^2+1)+x^2+1*-sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "2*x*sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "2*x-sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "cos(2*x)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "sin(2*x^2)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    },
+    {
+      "versuch_status": "finished",
+      "funktion": "\\[ f(x) = {\\cos \\left( x^2+1 \\right)}.\\]",
+      "antwort": "sin(x^2+1)",
+      "richtige_antwort": "-(2*x*sin(x^2+1))",
+      "status": "Falsch",
+      "punkte": 0.0,
+      "max_punkte": 1
+    }
+  ]
+}

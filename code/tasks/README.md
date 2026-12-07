@@ -1,6 +1,6 @@
 # Ordner `code/tasks/`
 
-Stand: 2026-10-02. Lokale Aufgaben-Definitionen fuer den KI-Tutor. Jede Datei ist eine
+Stand: 2026-12-07. Lokale Aufgaben-Definitionen fuer den KI-Tutor. Jede Datei ist eine
 JSON-Aufgabe und wird beim Serverstart durch `app/task_loader.py`
 gegen `schemas/stack_ai_tutor_task.schema.json` validiert.
 Formatvertrag: [../schemas/README.md](../schemas/README.md); generische
@@ -11,7 +11,20 @@ Laufzeitpolicy: [../config/README.md](../config/README.md).
 | Datei | `question_id` | Thema | Regeln |
 |---|---|---|---|
 | `ableitung_kettenregel_exp_001.json` | `ableitung_kettenregel_exp_001` | Ableitungen / Kettenregel bei Exponentialfunktionen | Kettenregel, Potenzregel, Konstantenfaktor |
+| `ableitung_kettenregel_cos_002.json` | `ableitung_kettenregel_cos_002` | Ableitungen / Kettenregel bei trigonometrischen Funktionen | Kettenregel, Potenzregel, trigonometrische Ableitung, Konstantenfaktor |
 | `ableitung_produktregel_001.json` | `ableitung_produktregel_001` | Ableitungen / Produktregel | Produktregel, innere Ableitung |
+
+`ableitung_kettenregel_cos_002` spiegelt die in einer realen Klausur
+(CE11 Mathematik 1 (SL), WiSe 2025/26) eingesetzte Moodle/STACK-Frage
+`cos(x^2+1)` wider: identisches `question_text_template`-Wording wie die
+exp-Instanz, `model_solution` der Klausurreferenz `-2*x*sin(x^2+1)` mit den
+im Export beobachteten Aequivalentformen und erweiterter generischer
+Diagnosekatalog (fehlender Ketten-Faktor, aeussere Funktion nicht abgeleitet,
+innere Ableitung eingesetzt, Vorzeichen, Produktregel-Konfusion, Syntax,
+unknown). Der reale
+PRT ist ein einzelner AlgEquiv-Knoten mit generischem Feedback — die Aufgabe
+enthaelt deshalb **keine** `evaluation_examples`; die realen Versuche kommen
+ueber den Realkorpus-Importer (siehe unten).
 
 ## Aufbau (Kurzfassung)
 
@@ -49,7 +62,8 @@ nicht die Wiederverwendung der festen Beispielendloesung.
 | `ableitung_kettenregel_exp_001` | `f(x)=-5*exp(x^2-2*exp(x))` | 9 |
 | `ableitung_produktregel_001` | `f(x)=x^2*sin(x)` | 6 |
 
-Die 15 Faelle umfassen Fehler-, Syntax-, Unknown- und korrekte Kontrollen.
+`ableitung_kettenregel_cos_002` trägt keine Beispiele bei. Die 15 Faelle umfassen
+Fehler-, Syntax-, Unknown- und korrekte Kontrollen.
 Jede authored Antwort enthaelt `case_id`, `student_answer`,
 `expected_input_validity` und `expected_correctness`; optional `expected_error`
 als vorhandener Diagnosekey. `null` oder Weglassen bedeutet keine
@@ -80,6 +94,35 @@ ohne PRT-Voraussetzung, nicht Nachweise verifizierten Gradings. Der gemeinsame
 Korpuspayload normalisiert synthetische Herkunft auch fuer CLI-Faelle zu
 API-`diagnosis_source="synthetic"`.
 Vergleich und getrennte Ratings: [../evaluation/README.md](../evaluation/README.md).
+
+## Reale Klausurversuche (`ableitung_kettenregel_cos_002`)
+
+Reale Versuchsdaten sind keine synthetischen Fixtures: Der Importer
+`evaluation/real_cases.py` (CLI `cases-from-export`) liest eine authorisierte
+Moodle-/STACK-Klausurexportdatei, validiert sie gegen die lokale cos-Aufgabe
+und erzeugt Cases mit Provenance `response_origin="real_attempt"`,
+tatsaechlichen STACK-Scores (0.0/1.0 aus den Klausurpunkten) und
+`diagnosis_code=null` — der reale PRT liefert nur Richtig/Falsch plus
+generisches Feedback, keine Fehlerklasse. Die lokale Referenz bleibt
+`pending`, bis ein unabhaengiger Audit existiert.
+
+```bash
+python -m evaluation cases-from-export \
+    --export ../docs/eval/kettenregel_klausur2_wise25_26/klausur2pz_ce11_frage12_kettenregel.json \
+    --task tasks/ableitung_kettenregel_cos_002.json \
+    --function "f(x)=cos(x^2+1)" \
+    --hypotheses ../docs/eval/kettenregel_klausur2_wise25_26/hypothesen.json \
+    --question-export "../docs/eval/kettenregel_klausur2_wise25_26/quiz-CE11MaSL-222910-9-Ableitung Kettenregel (Kopie)-20261203-0932.xml" \
+    --output evaluation/imports/real_klausur_cases.jsonl
+```
+
+Fehlerzuordnungen der realen Antworten leben in der Hypothesen-Datei
+(`docs/eval/kettenregel_klausur2_wise25_26/hypothesen.json`, Status
+`hypothesis`) und in `evaluation_only.reference.expected_diagnosis` —
+**niemals** als bereitgestellte Diagnose im Tutor-Payload. Der generierte
+manuelle Bewertungsarbogen (CLI `manual-export`) und der aktuelle
+Automatisierungsplan: [../evaluation/README.md](../evaluation/README.md)
+und [../../docs/eval/automatisierung_realplan.md](../../docs/eval/automatisierung_realplan.md).
 
 ## Neue Aufgabe hinzufügen
 

@@ -209,13 +209,15 @@ def test_all_ten_flags_are_explicit_in_every_profile():
     for profile in profile_set.profiles:
         assert set(profile.flags()) == set(PROFILE_FLAG_NAMES)
         flags = profile.flags()
-        # Investigationsbedingung: Score und Historie immer aus.
-        assert flags["include_score"] is False
+        # Real-Deployment-Profile tragen den beobachteten Score; alle übrigen
+        # Forschungsprofile bleiben ohne Score, und Historie immer aus.
+        if profile.profile_id not in ("base_score", "base_score_feedback"):
+            assert flags["include_score"] is False
         assert flags["include_chat_history"] is False
     profile_ids = {profile.profile_id for profile in profile_set.profiles}
     assert {
-        "base", "diagnosis", "feedback", "diagnosis_feedback",
-        "knowledge", "steps", "solution",
+        "base", "base_score", "base_score_feedback", "diagnosis", "feedback",
+        "diagnosis_feedback", "knowledge", "steps", "solution",
     } == profile_ids
     # Profil-Semantik: kumulative Extras wie geplant.
     by_id = profile_set.by_id()
@@ -225,6 +227,20 @@ def test_all_ten_flags_are_explicit_in_every_profile():
     assert by_id["steps"].include_solution_steps is True
     assert by_id["steps"].include_final_answer is False
     assert by_id["solution"].include_final_answer is True
+    # Real-Deployment-Profile: nur Score (+ Feedback), keine Diagnosefelder.
+    for profile_id in ("base_score", "base_score_feedback"):
+        profile = by_id[profile_id]
+        assert profile.include_question_text is True
+        assert profile.include_student_answer is True
+        assert profile.include_score is True
+        assert profile.include_diagnosis_code is False
+        assert profile.include_learning_goals is False
+        assert profile.include_math_rules is False
+        assert profile.include_solution_steps is False
+        assert profile.include_final_answer is False
+        assert profile.include_chat_history is False
+    assert by_id["base_score"].include_prt_feedback is False
+    assert by_id["base_score_feedback"].include_prt_feedback is True
 
 
 def test_unknown_field_in_case_is_rejected(tmp_path: Path):

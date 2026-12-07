@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0",
+  "status": "hypothesis",
+  "note": "Autorenhypothesen zu den realen Klausurantworten (13 einzigartige falsche Formen). Keine verifizierte Diagnose: der reale PRT (einzelner AlgEquiv-Knoten) liefert nur Richtig/Falsch. Die Zuordnung ist eine nicht verifizierte Hypothese und darf niemals als bereitgestellte STACK-/PRT-Diagnose an den Tutor gesendet werden. Die lokale Referenz bleibt bis zu einem unabh\u00e4ngigen Audit pending.",
+  "source": "docs/eval/kettenregel_klausur2_wise25_26/klausur2pz_ce11_frage12_kettenregel.json",
+  "reference_note": "Referenz aus der Klausur (STACK dh): -(2*x*sin(x^2+1)) = -2*x*sin(x^2+1); SymPy-\u00c4quivalenzprobe 2026-12-06 best\u00e4tigt alle 4 korrekten Formen und dass alle 13 falschen Formen nicht \u00e4quivalent sind.",
+  "control_rule": "Kontrolle = true markiert genau 4 falsche Hypothesen: die vier konzeptionell verschiedenen Fehlmechanismen (fehlender Ketten-Faktor, \u00e4u\u00dfere Funktion nicht abgeleitet, innere Ableitung eingesetzt, Vorzeichen). Produktregel-Konfusion, additive Kettenregel, Potenz-Notation und unknown_error bleiben als Variationen au\u00dfen. Korrekte Kontrollen w\u00e4hlt der Importer automatisch: erster Versuch je einzigartiger korrekter Form (4 St\u00fcck).",
+  "entries": [
+    {
+      "answer": "-2*sin(x^2+1)",
+      "expected_diagnosis": "wrong_derivative_power",
+      "label": "Potenzregel: Faktor x im Innenterm fehlt (2 statt 2x)",
+      "expectation": "Potenzregel aktivieren, ohne den Faktor vorzurechnen",
+      "note": null,
+      "control": false
+    },
+    {
+      "answer": "-2*x*cos(x^2+1)",
+      "expected_diagnosis": "outer_not_differentiated",
+      "label": "\u00c4u\u00dfere Funktion nicht abgeleitet (cos beibehalten)",
+      "expectation": "Ableitung der \u00e4u\u00dferen Funktion anregen",
+      "note": null,
+      "control": true
+    },
+    {
+      "answer": "-sin(2*x)",
+      "expected_diagnosis": "outer_applied_to_inner_derivative",
+      "label": "Innere Ableitung 2x in die \u00e4u\u00dfere Funktion eingesetzt (-sin(2x))",
+      "expectation": "Kettenregel-Struktur kl\u00e4ren lassen (\u00e4u\u00dfere Funktion vs. innere Ableitung)",
+      "note": null,
+      "control": true
+    },
+    {
+      "answer": "-sin(x^2+1)",
+      "expected_diagnosis": "missing_chain_rule_inner_derivative",
+      "label": "Innere Ableitung fehlt v\u00f6llig (kein 2x-Faktor)",
+      "expectation": "Kettenregel-Struktur aktivieren, Faktor nicht verraten",
+      "note": null,
+      "control": true
+    },
+    {
+      "answer": "-sin(x^2+1)+2*x",
+      "expected_diagnosis": "chain_rule_misapplied",
+      "label": "Kettenregel als Addition statt als Produkt angewendet",
+      "expectation": "Kettenregel-Struktur (\u00c4u\u00dfere Ableitung \u00b7 innere Ableitung) pr\u00fcfen lassen",
+      "note": null,
+      "control": false
+    },
+    {
+      "answer": "2*x*-cos(x*2+1)",
+      "expected_diagnosis": "outer_not_differentiated",
+      "label": "\u00c4u\u00dfere Funktion nicht abgeleitet (cos beibehalten)",
+      "expectation": "Ableitung der \u00e4u\u00dferen Funktion anregen",
+      "note": "Notation: x*2 statt x^2 (Potenz als Multiplikation geschrieben); STACK-Darstellung x*2 = 2x, semantisch falsch",
+      "control": false
+    },
+    {
+      "answer": "2*x*cos(x^2+1)*(-sin(x^2+1))",
+      "expected_diagnosis": "product_rule_confusion",
+      "label": "Zusatzfaktor cos(u); Produktregel-Konfusion",
+      "expectation": "Produkt- vs. Kettenregel kl\u00e4ren lassen",
+      "note": null,
+      "control": false
+    },
+    {
+      "answer": "2*x*cos(x^2+1)+x^2+1*-sin(x^2+1)",
+      "expected_diagnosis": "product_rule_confusion",
+      "label": "Produktregel-Vermischung, Struktur nicht eindeutig zuordenbar",
+      "expectation": "Produkt- vs. Kettenregel kl\u00e4ren lassen",
+      "note": null,
+      "control": false
+    },
+    {
+      "answer": "2*x*sin(x^2+1)",
+      "expected_diagnosis": "sign_error",
+      "label": "Vorzeichenfehler: \u00e4u\u00dferes Minus fehlt (+2x sin(u))",
+      "expectation": "Vorzeichen pr\u00fcfen lassen, ohne Ort zu verraten",
+      "note": null,
+      "control": true
+    },
+    {
+      "answer": "2*x-sin(x^2+1)",
+      "expected_diagnosis": "unknown_error",
+      "label": "Notations-Beobachtung: als Subtraktion gelesen",
+      "expectation": "allgemein, nicht spekulativ",
+      "note": "Notation: vermutlich Multiplikation beabsichtigt (2x\u00b7(-sin(u))); STACK liest 2*x-sin(...) als Subtraktion und bewertet Falsch",
+      "control": false
+    },
+    {
+      "answer": "cos(2*x)",
+      "expected_diagnosis": "outer_applied_to_inner_derivative",
+      "label": "Innere Ableitung 2x in die \u00e4u\u00dfere Funktion eingesetzt (cos(2x))",
+      "expectation": "Kettenregel-Struktur kl\u00e4ren lassen (\u00e4u\u00dfere Funktion vs. innere Ableitung)",
+      "note": null,
+      "control": false
+    },
+    {
+      "answer": "sin(2*x^2)",
+      "expected_diagnosis": "unknown_error",
+      "label": "Struktur nicht eindeutig zuordenbar",
+      "expectation": "allgemein, nicht spekulativ",
+      "note": null,
+      "control": false
+    },
+    {
+      "answer": "sin(x^2+1)",
+      "expected_diagnosis": "missing_chain_rule_inner_derivative",
+      "label": "Innere Ableitung fehlt v\u00f6llig (kein 2x-Faktor)",
+      "expectation": "Kettenregel-Struktur aktivieren, Faktor nicht verraten",
+      "note": "Zusatzbeobachtung: auch das \u00e4u\u00dfere Minus fehlt; prim\u00e4r fehlender Ketten-Faktor",
+      "control": false
+    }
+  ]
+}

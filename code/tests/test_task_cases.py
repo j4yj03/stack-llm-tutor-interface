@@ -182,7 +182,7 @@ def test_examples_are_optional_but_tasks_without_them_are_still_validated(copied
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     for path in copied_tasks.glob("*.json"):
         task = json.loads(path.read_text(encoding="utf-8"))
-        del task["evaluation_examples"]
+        task.pop("evaluation_examples", None)
         Draft202012Validator(schema).validate(task)
         save_task(path, task)
     assert cases_from_tasks(copied_tasks) == []

@@ -1,6 +1,6 @@
 # Ordner `code/evaluation/`
 
-Stand: 2026-10-02. Korpus- und bedingungsbasierte Tutor-API-Experimente:
+Stand: 2026-12-07. Korpus- und bedingungsbasierte Tutor-API-Experimente:
 technische Checks, Referenzkonsistenz, didaktische Expertenratings und optionale
 Zweitmodellratings bleiben getrennt. Konzept:
 [Evaluationsprotokoll](../../docs/evaluation_protocol.md); aktuelle Serververtraege:
@@ -54,12 +54,18 @@ Zweitmodellratings bleiben getrennt. Konzept:
 | `checks.py` | Automatische Prüfungen + begrenzte symbolische Formelprüfung |
 | `report.py` | Human-Review-Export/-Import, bedingungs-/phasen-/turnbewusste Reports und `compare_runs` |
 | `task_cases.py` | Offlineableitung authored Taskbeispiele; niemals STACK-/PRT-Verifizierung |
+| `real_cases.py` | Reale Klausurversuche aus authorisiertem Export erfassen (offline); Provenance `real_attempt`, Referenz bleibt `pending` bis unabhängiger Audit |
+| `manual_export.py` | Manuelle Bewertungsarbogen (XLSX) im AZ-Layout aus einem Realkorpus erzeugen; beobachteter Kontext/Systemprompt aus der Template-Mappe |
+| `manual_judge.py` | Manuelle-Skala-Bewertung des Arbeitsbuchs (0-5 + Begründung) über die geschützte Route `manual-judge`; offline Plan/Spaltenköpfe, Live mit Token und expliziter Freigabe |
 | `judge.py` | Offline-Judgeplanung, eigener Live-Gate, getrennte Modellratings und optionale Human-Abweichungsvergleiche |
-| `__main__.py` | CLI: cases-from-tasks/validate/plan/run/check/review-export/review-import/report |
+| `__main__.py` | CLI: cases-from-tasks/cases-from-export/manual-export/manual-judge/validate/plan/run/check/review-export/review-import/report |
 | `rubric.md` | Bewertungsraster (rubric-1.0) mit Skalenankern |
 | `data/` | Profile und aelterer Fixture-Korpus; optional spaeter `cases_research.jsonl` fuer verifizierte externe Bewertung |
 | `experiments/` | Protocol-2-Piloten `rule_comparison.json`, `start_comparison.json`, `adaptation_comparison.json`; historische Protocol-1-Presets bleiben unveraendert |
 | `notebooks/testbench.ipynb` | **Interaktive Testbench**: Fall-/Profil-/Stufenwahl, Kontext-Checkboxen, Request-/Prompt-Vorschau, Demo/Live/Analyse, Checks, Ratings im Notebook, Tabellen/Diagramme und Export |
+| `notebooks/manuelle_runde.ipynb` | **Manuelle Runde (Excel → Tutor → Excel)**: liest Studierendenantworten aus dem Bewertungsarbeitsbuch, sendet sie interaktiv je Hilfestufe an die Tutor-API und überträgt die Antworten zurück (Zeile je Stufe; Bewertung/Grund werden nie angetastet; Backup + Log) |
+| `notebooks/llm_bewertung.ipynb` | **LLM-Bewertung (Zyklus Teil 2)**: bewertet die Tutorantworten über die geschützte `manual-judge`-Route in die Spalten F/G, zeigt Stufenverteilungen und den Kalibrierungsvergleich Human ↔ LLM, sobald die menschliche Bewertung (D/E) eingetragen ist |
+| `notebooks/README.md` | Beschreibt alle Notebooks und den manuellen Evaluationszyklus |
 | `notebooks/auswertung.ipynb` | Historischer Offline-Artefaktleser; alte Aggregationen nicht als aktuellen Bedingungsreport behandeln |
 | `imports/` | Rohdaten der späteren STACK-/Moodle-Exporte (git-ignoriert) |
 | `runs/` | Laufartefakte (git-ignoriert) |
@@ -75,6 +81,8 @@ Diese Studienabschnitte sind keine Tutor-Hilfestufen oder API-Phasen.
 | Profil | extras gegenüber base | Zweck |
 |---|---|---|
 | `base` | — | Aufgabe + Antwort |
+| `base_score` | tatsächlicher Score | reales Deployment ohne Feedbacktext (Score 0.0/1.0 ist realer Wert, nicht Fehlen) |
+| `base_score_feedback` | Score + Feedbacktext | reales Deployment mit generischem PRT-Feedback, ohne Diagnosecode |
 | `diagnosis` | Diagnosecode | strukturierte Diagnose |
 | `feedback` | bereitgestellter Feedbacktext | Feedback ohne Code, Herkunft bleibt separat |
 | `diagnosis_feedback` | Code + Feedback | inkrementeller Feedback-Effekt |
@@ -82,7 +90,9 @@ Diese Studienabschnitte sind keine Tutor-Hilfestufen oder API-Phasen.
 | `steps` | + Referenzschritte | Standardvergleich auf Stufe 3; Verifizierung nicht automatisch gegeben |
 | `solution` | + Referenzendloesung | Standardvergleich auf Stufe 4, getrennt von frueher Unterstuetzung |
 
-`include_score` und `include_chat_history` sind in den festen Profilen `false`.
+`include_chat_history` ist in den festen Profilen `false`. Score ist im
+realszenariopfad `base_score`/`base_score_feedback` ein echter beobachteter
+Wert; in den übrigen festen Profilen bleibt er aus.
 Explorative Profile duerfen nur verfuegbare Falldaten anfordern: Score `null`
 ist fehlend, `0.0` ist ein echter Wert. Schritte brauchen auch die passende
 Referenzendloesung als internen Literalguard, selbst wenn das Finalflag aus ist.
@@ -366,7 +376,10 @@ Tabellen mit aktuellen Reports gleichsetzen.
 ### Taskableitung
 
 Zusaetzlich zum Beispielkorpus mit 12 Faellen gibt es 15 authored Faelle aus
-den zwei lokalen Tasks: 9 fuer `-5*exp(x^2-2*exp(x))`, 6 fuer `x^2*sin(x)`.
+den zwei Tasks mit `evaluation_examples`: 9 fuer `-5*exp(x^2-2*exp(x))`,
+6 fuer `x^2*sin(x)`. Reale Klausurversuche der cos-Instanz
+(`ableitung_kettenregel_cos_002`, ohne Beispiele) laufen ueber
+`cases-from-export` (Abschnitt "Reale Versuche").
 `evaluation_examples` nennt je Task genau eine feste Funktion passend zur
 lokalen `model_solution`. Ableitung erfindet keine Funktion, keinen Fehlerkey,
 keine Punktzahl und keinen Seed. Tasks ohne Beispiele werden validiert,
@@ -411,6 +424,97 @@ Wer spaeter verifizierte Mathematik/PRT-Bewertung beansprucht, braucht passende
 Evidenz und `allow_unverified_cases=false`. Dessen Gate prueft derzeit
 `mathematics_status="verified"`; Diagnoseprovenienz ist zusaetzlich zu reviewen,
 nicht unabhaengig von der Suite verifiziert. Pendingdaten niemals umetikettieren.
+
+### Reale Versuche (Klausurdaten)
+
+Reale Versuchsdaten aus einem authorisierten Moodle-/STACK-Export sind
+empirische Beobachtungen, keine synthetischen Fixtures: Der Importer setzt
+`response_origin="real_attempt"` und eine explizite
+`student_attempt_ref`/`question_export_ref`; die lokale Referenz bleibt
+`pending`, bis ein unabhaengiger Audit existiert. Der reale PRT liefert im
+Beispiel nur Richtig/Falsch plus generisches Feedback — Diagnosecodes bleiben
+`null` (Hypothesen leben ausschließlich in `evaluation_only` und den
+Anzeigeartefakten, nie im Tutor-Payload).
+
+```bash
+# Offline: reale Versuche erfassen (Score aus tatsaechlichen Klausurpunkten)
+python -m evaluation cases-from-export \
+    --export ../docs/eval/kettenregel_klausur2_wise25_26/klausur2pz_ce11_frage12_kettenregel.json \
+    --task tasks/ableitung_kettenregel_cos_002.json \
+    --function "f(x)=cos(x^2+1)" \
+    --hypotheses ../docs/eval/kettenregel_klausur2_wise25_26/hypothesen.json \
+    --question-export "../docs/eval/kettenregel_klausur2_wise25_26/quiz-CE11MaSL-222910-9-Ableitung Kettenregel (Kopie)-20261203-0932.xml" \
+    --output evaluation/imports/real_klausur_cases.jsonl
+
+# Manuelles Bewertungsarbeitsbuch im AZ-Layout (Kontext/Systemprompt byte-identisch)
+python -m evaluation manual-export \
+    --cases evaluation/imports/real_klausur_cases.jsonl \
+    --output ../docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx \
+    --hypotheses ../docs/eval/kettenregel_klausur2_wise25_26/hypothesen.json
+```
+
+`cases-from-export` schreibt neben dem Korpus eine Seitendatei
+`<output>.attempts.json` (Zaehlungen, uebersprungene leere Versuche, Warnungen,
+deterministische Kontrollauswahl, Offline-Referenzprobe). `manual-export`
+erzeugt je Versuch ein Blatt im AZ-Layout plus Übersicht; der Kontext-Flags-JSON
+und der Systemprompt werden aus der Template-Mappe
+(`--template`, Default `manuell_erstantworten_AZ.xlsx`) uebernommen. Leere
+Versuche erzeugen Warnblaetter (die API lehnt leere Antworten ab). Kontrollen:
+korrekt erster Versuch je einzigartiger Form (`**`/`^` als dieselbe Potenz
+gelesen), falsch erster Versuch je als `control` markierter Hypothese.
+
+Research-Konsequenzen: Fehlende Versuchsstatuswerte sind ein Fehler, keine
+Schätzung. Eine 33-Versuche-Verteilung gehört ins Arbeitsbuch; der
+automatisierte Live-Lauf sollte aus Budgetgruenden eine dokumentierte
+Stichprobe (z. B. die 8 Kontrollen) nutzen — siehe
+[../../docs/eval/automatisierung_realplan.md](../../docs/eval/automatisierung_realplan.md)
+und [../../docs/eval/auswertung_erstantworten_AZ.md](../../docs/eval/auswertung_erstantworten_AZ.md).
+
+### Manuelle Skala: LLM-Bewertung des Arbeitsbuchs
+
+Die Spalten **LLM Bewertung** (F) und **LLM Begründung** (G) der Rxx-Blaetter
+nehmen die Bewertung durch ein zweites Modell in der 0-5-Konvention der
+manuellen Runde auf (Anker und Kriterien:
+[auswertung_erstantworten_AZ.md](../../docs/eval/auswertung_erstantworten_AZ.md)).
+Transport ist die geschützte Route `POST /api/evaluation/manual-judge`
+(Regel `manual-judge-1.0`) — kein direkter Providerzugriff vom Client. Die
+manuelle Skala ist ein **Kalibrierungsartefakt**: getrennt von Humanratings
+(Spalten D/E) und von rubric-1.0-Judge-Ratings (`judge-rubric-1.0-v2`); sie
+wird nie in `ratings.jsonl`, Berichte oder Forschungskennzahlen importiert
+und nie mit den 0-5-Humanwerten gemittelt.
+
+```bash
+# Offline: Spaltenköpfe + Plan (kein Netz, keine Bewertungen)
+python -m evaluation manual-judge \
+    --workbook ../docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx \
+    --task tasks/ableitung_kettenregel_cos_002.json \
+    --hypotheses ../docs/eval/kettenregel_klausur2_wise25_26/hypothesen.json
+
+# Live (explizite Freigabe): bewertet alle offenen Zeilen; Resume ueberspringt
+# bereits gefuellte F/G-Zellen; --limit portioniert gegen das Stundenlimit.
+python -m evaluation manual-judge --workbook ... --task ... --execute-live
+```
+
+Bedingungen: Server mit `EVALUATION_API_ENABLED=1`, `EVALUATION_API_TOKEN`
+(= Client-`TUTOR_EVALUATION_TOKEN`) und explizitem erlaubten
+`EVALUATION_JUDGE_MODEL`, das vom Generatoralias verschieden ist. Der Client
+liest zuerst die geschützte Konfiguration (aktive Policy als Evidenz), sendet
+dann je Zeile einen strikten Request (Hint-SHA-256, Stufe/Phase, Stufenregel,
+Referenzhypothese, erwartete Korrektheit aus dem realen STACK-Status des
+Übersicht-Blatts, optionale Fehlerhypothese, beobachtete Kontextflags). 429
+und Transportfehler brechen ab (keine stillen Wiederholungen); jede Bewertung
+wird sofort in F/G geschrieben und in `*.manual_judge_log.jsonl` geloggt.
+Backup-Kopie vor dem ersten Schreiben.
+
+Betriebshinweise (beobachtet 2026-12-07): Einzelne 502er sind meist
+**Token-Truncation** des Judge-Antwort-JSON bei `EVALUATION_JUDGE_MAX_TOKENS`
+zu klein (bei Temperatur 0.0 deterministisch je Zeile). Serverlog nennt die
+Ursache (`manual-judge <id> invalid structured judgement` mit raw head/tail).
+Abhilfe: `EVALUATION_JUDGE_MAX_TOKENS` erhöhen (z. B. 3000) und den fehlgeschlagenen
+Lauf erneut starten — Resume überspringt gefüllte F/G-Zellen, Fehlzeilen
+werden erneut versucht. Ein End-to-End-Durchlauf über 155 Zeilen (mit
+Resume-Neustarts) erzeugt je Stufe eine vollständige 0-5-Verteilung im
+Arbeitsbuch; Human- (D/E) und LLM-Spalten bleiben getrennt.
 
 ### CLI
 
