@@ -156,8 +156,8 @@ stack-llm-tutor-interface/
 │   │   ├── auswertung_erstantworten_AZ.md
 │   │   ├── manual_zu_automatisch.md
 │   │   ├── automatisierung_realplan.md
-│   │   ├── manuell.xlsx
-│   │   ├── manuell_erstantworten/  # review workbooks (AZ layout + real Klausur)
+│   │   ├── manuell.xlsx             # manual round sheets (.xlsx local-only, not versioned)
+│   │   ├── manuell_erstantworten/  # review workbooks (AZ layout + real Klausur; .xlsx local-only, not versioned)
 │   │   └── kettenregel_klausur2_wise25_26/  # authorized attempt export + hypotheses
 │   ├── expose/
 │   ├── literatur/                  # PDFs and literature notes

@@ -20,3 +20,6 @@ code/evaluation/runs/*
 !code/evaluation/runs/.gitkeep
 code/evaluation/imports/*
 !code/evaluation/imports/.gitkeep
+
+# Excel-Arbeitsmappen (Bewertungsarbogen etc.) nur lokal halten
+*.xlsx
