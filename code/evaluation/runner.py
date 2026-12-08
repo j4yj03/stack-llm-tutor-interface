@@ -38,6 +38,7 @@ from evaluation.corpus import (
     validate_experiment,
     validate_public_configuration,
 )
+from evaluation.credentials import evaluation_credential, evaluation_credentials
 from evaluation.models import Experiment, MAX_EVALUATION_HINT_LEVEL, SCHEMA_VERSION
 
 EVAL_DIR = Path(__file__).resolve().parent
@@ -73,10 +74,13 @@ def _request_transport(
     """Standardtransport: echte HTTP-Aufrufe an die Tutor-API."""
     import requests
 
-    token = os.getenv("TUTOR_EVALUATION_TOKEN", "")
+    token = evaluation_credential()
     headers = {"X-Evaluation-Token": token} if token else {}
     if url.endswith("/api/evaluation/config") and not token:
-        raise RunnerError("TUTOR_EVALUATION_TOKEN is required for protected evaluation requests")
+        raise RunnerError(
+            "The evaluation credential (EVALUATION_LLM_API_KEY or TUTOR_LLM_API_KEY)"
+            " is required for protected evaluation requests"
+        )
     try:
         if method == "GET":
             response = requests.get(
@@ -807,8 +811,11 @@ class Runner:
                     raise RunnerError("A successful predecessor has no usable chat UUID") from None
                 path = path.replace("{chat_id}", chat_id)
             if (dependency and self.transport is _request_transport
-                    and not os.getenv("TUTOR_EVALUATION_TOKEN", "")):
-                raise RunnerError("Scripted simulation requires TUTOR_EVALUATION_TOKEN")
+                    and not evaluation_credential()):
+                raise RunnerError(
+                    "Scripted simulation requires the evaluation credential"
+                    " (EVALUATION_LLM_API_KEY or TUTOR_LLM_API_KEY)"
+                )
             cost = int(job.get("llm_budget_units", GENERATOR_BUDGET_COST))
             wait = self.wait_for_budget(cost)
             stats["budget_waits_seconds"] += wait
@@ -971,10 +978,10 @@ class Runner:
         expected = manifest.get("expected_config_sha256")
         previous = manifest.get("runtime") or {}
         digest = body.get("config_sha256")
-        token = os.getenv("TUTOR_EVALUATION_TOKEN", "")
         default_model = body.get("default_model")
-        if token and isinstance(default_model, str) and token in default_model:
-            raise RunnerError("Evaluation credentials cannot enter recorded runtime metadata")
+        for credential in evaluation_credentials():
+            if isinstance(default_model, str) and credential in default_model:
+                raise RunnerError("Evaluation credentials cannot enter recorded runtime metadata")
         if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
             raise RunnerError("Invalid configuration hash in Tutor health response")
         for pinned in (expected, previous.get("config_sha256")):
@@ -990,7 +997,7 @@ class Runner:
             expected or manifest.get("use_server_context")
             or manifest.get("level_mode") == "server_start"
             or manifest.get("interaction_script") or previous.get("configuration")
-            or os.getenv("TUTOR_EVALUATION_TOKEN", "")
+            or evaluation_credential()
         )
         if needs_config:
             try:
@@ -1076,7 +1083,7 @@ def _extract_returned(body: Optional[dict]) -> Optional[dict]:
             })
         except (CorpusError, ValueError, TypeError):
             returned["configuration"] = None
-    token = os.getenv("TUTOR_EVALUATION_TOKEN", "")
+    token = evaluation_credential()
 
     def redact(value):
         if isinstance(value, dict):

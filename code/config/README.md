@@ -91,16 +91,16 @@ Dateiaenderungen oder spaetere Envwerte erzeugen keinen Config-GET-Hot-Reload.
 
 | Variable | Default | Vertrag |
 |---|---|---|
-| `LLM_API_MODE` | `saia` | Backend; `ollama` als lokaler Fallback, Factory akzeptiert auch OpenAI-kompatible Aliasse |
-| `LLM_BASE_URL` | `https://chat-ai.academiccloud.de/v1` | Upstream-URL, nicht Teil des Public-Snapshots |
-| `LLM_API_KEY` | leer | Lokales Providersecret; niemals in Artefakten |
-| `LLM_MODEL` | `qwen3.8-27b` | Generator-Defaultalias; immer auch in der Allowlist |
-| `LLM_ALLOWED_MODELS` | eingebaute Auswahl | Kommagetrennte Allowlist; kein beliebiger Requestalias |
-| `LLM_TEMPERATURE` | `0.2` | Endlich, `0..2` |
-| `LLM_MAX_TOKENS` | `400` | Ganzzahl, `1..32768` |
-| `LLM_TIMEOUT` | `180` | Positive Ganzzahl, Sekunden pro Providerrequest |
-| `LLM_RETRY_DELAY` | `2` | Endlich, >=0 Sekunden vor SAIA-Fallback |
-| `LLM_DISABLE_THINKING` | `1` | SAIA-Unterdrueckung bzw. Ollama `think=not LLM_DISABLE_THINKING`; kein Nachweis effektiver Modellinternas |
+| `TUTOR_LLM_API_MODE` | `saia` | Backend; `ollama` als lokaler Fallback, Factory akzeptiert auch OpenAI-kompatible Aliasse |
+| `TUTOR_LLM_BASE_URL` | `https://chat-ai.academiccloud.de/v1` | Upstream-URL, nicht Teil des Public-Snapshots |
+| `TUTOR_LLM_API_KEY` | leer | Lokales Providersecret; niemals in Artefakten |
+| `TUTOR_LLM_MODEL` | `qwen3.8-27b` | Generator-Defaultalias; immer auch in der Allowlist |
+| `TUTOR_LLM_ALLOWED_MODELS` | eingebaute Auswahl | Kommagetrennte Allowlist; kein beliebiger Requestalias |
+| `TUTOR_LLM_TEMPERATURE` | `0.2` | Endlich, `0..2` |
+| `TUTOR_LLM_MAX_TOKENS` | `400` | Ganzzahl, `1..32768` |
+| `TUTOR_LLM_TIMEOUT` | `180` | Positive Ganzzahl, Sekunden pro Providerrequest |
+| `TUTOR_LLM_RETRY_DELAY` | `2` | Endlich, >=0 Sekunden vor SAIA-Fallback |
+| `TUTOR_LLM_DISABLE_THINKING` | `1` | SAIA-Unterdrueckung bzw. Ollama `think=not TUTOR_LLM_DISABLE_THINKING`; kein Nachweis effektiver Modellinternas |
 
 ### Tutorregeln
 
@@ -190,17 +190,20 @@ Details in [../app/README.md](../app/README.md).
 
 | Variable | Default | Vertrag |
 |---|---|---|
-| `EVALUATION_API_ENABLED` | `0` | Geschuetzte Routen deaktiviert (`404`) |
-| `EVALUATION_API_TOKEN` | leer | Serversecret; aktiviert ohne nichtleeren Token bedeutet Startfehler |
-| `EVALUATION_JUDGE_MODEL` | leer | Expliziter erlaubter Alias erforderlich, bevor der Judge benutzt wird |
+| `EVALUATION_API_ENABLED` | `0` | Geschuetzte Routen deaktiviert (`404`); Aktivierung ohne Credential bedeutet Startfehler |
+| `EVALUATION_JUDGE_LLM` | leer | Expliziter erlaubter Alias erforderlich, bevor der Judge benutzt wird |
+| `EVALUATION_LLM_BASE_URL` | leer | Optionale separate Evaluation-API (Kostenverteilung); leer = `TUTOR_LLM_BASE_URL`; im Snapshot nur als `judge_base_url_configured`-Flag, nie als URL |
+| `EVALUATION_LLM_API_KEY` | leer | Key fuer den Evaluation-Endpoint und zugleich Auth-Secret (Header `X-Evaluation-Token`); leer = `TUTOR_LLM_API_KEY` (Fallback wie beim Judge); niemals in Artefakten oder URLs |
+| `EVALUATION_LLM_API_MODE` | leer | Eigener API-Modus des Judges (`saia`/`litellm`/`openai`, `ollama`, `anthropic`/`anthropic_messages`); leer = `TUTOR_LLM_API_MODE` — erlaubt nativen Anthropic-Judge (`/v1/messages`, kein temperature-Parameter) neben SAIA-Tutor |
 | `EVALUATION_JUDGE_TEMPERATURE` | `0.0` | Endlich, `0..2` |
 | `EVALUATION_JUDGE_MAX_TOKENS` | `1200` | Ganzzahl, `1..32768` |
-| `TUTOR_EVALUATION_TOKEN` | kein Serverdefault | Clientumgebung fuer Header `X-Evaluation-Token`, muss zum Serversecret passen |
 
 `GET /api/evaluation/config` ist ein authentifizierter Snapshot ohne
 Provideraufruf; `POST /api/evaluation/judge` generiert nur nach explizitem
 Request. Das Clientwerkzeug verlangt einen anderen Judgealias als den
-gespeicherten Generatoralias. Token ist kein Providerkey. Normale Tutor-Routen
+gespeicherten Generatoralias. Das Auth-Secret ist dasselbe Credential wie
+der Judge-Key (Providerkey im Header nur beim lokalen Betrieb vertretbar;
+bei vernetztem Betrieb eigenes Secret vorsehen). Normale Tutor-Routen
 und JSON-Debugfelder werden hierdurch nicht authentifiziert.
 
 ## Oeffentliche Identitaet

@@ -83,13 +83,13 @@ git-ignorierten `code/.env`. Vorlage ohne Secrets:
 [code/config/README.md](code/config/README.md).
 
 ```env
-LLM_API_MODE=saia
-LLM_BASE_URL=https://chat-ai.academiccloud.de/v1
-LLM_API_KEY=
-LLM_MODEL=qwen3.8-27b
-LLM_TIMEOUT=180
-LLM_TEMPERATURE=0.2
-LLM_MAX_TOKENS=400
+TUTOR_LLM_API_MODE=saia
+TUTOR_LLM_BASE_URL=https://chat-ai.academiccloud.de/v1
+TUTOR_LLM_API_KEY=
+TUTOR_LLM_MODEL=qwen3.8-27b
+TUTOR_LLM_TIMEOUT=180
+TUTOR_LLM_TEMPERATURE=0.2
+TUTOR_LLM_MAX_TOKENS=400
 MAX_HINT_LEVEL=4
 TUTOR_START_LEVEL=1
 TUTOR_START_MODE=fixed
@@ -114,8 +114,8 @@ Wichtige Hinweise:
 - `TUTOR_ASK_ACTIVATING_QUESTION`, `TUTOR_HIDE_HINT_LEVEL`,
   `TUTOR_ENFORCE_WORD_LIMIT`, Kontext-/Stage-0-Flags, Generation und Adaption
   sind ausdrueckliche experimentelle Bedingungen. Vollstaendige Parameter oben verlinkt.
-- `LLM_DISABLE_THINKING=1` fordert Unterdrueckung an, garantiert aber keinen
-  effektiven Providermodus. Ollama sendet `think=not LLM_DISABLE_THINKING` und
+- `TUTOR_LLM_DISABLE_THINKING=1` fordert Unterdrueckung an, garantiert aber keinen
+  effektiven Providermodus. Ollama sendet `think=not TUTOR_LLM_DISABLE_THINKING` und
   bei JSONmodus `format="json"`. SAIA kann einmal ohne Thinking-Erweiterung
   wiederholen; Providerattemptzahl und Tokenusage bleiben unbekannt.
 - Aktive App-Policy, `/health`, Generierung und geschuetzter Config-Snapshot
@@ -153,7 +153,7 @@ Evaluation ist standardmaessig deaktiviert (404). Aktivierung braucht
 der Client liest `TUTOR_EVALUATION_TOKEN` und sendet `X-Evaluation-Token`
 (bei fehlendem/falschem Token 401). Das ist kein Providerkey und kein Schutz
 der normalen Tutor-/JSON-Debugrouten. Judge braucht einen expliziten erlaubten
-`EVALUATION_JUDGE_MODEL`; das Werkzeug verlangt einen Alias verschieden von
+`EVALUATION_JUDGE_LLM`; das Werkzeug verlangt einen Alias verschieden von
 allen gespeicherten Generatoraliasen, nicht einen Beweis unabhaengiger Gewichte.
 Alle Payload-/Responsevertraege: [code/app/README.md](code/app/README.md).
 

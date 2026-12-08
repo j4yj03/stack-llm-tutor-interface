@@ -5,7 +5,6 @@ hand-written fixtures, never LLM outputs or mathematical assessments.
 """
 
 import json
-import os
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 from urllib.parse import urlsplit
@@ -20,6 +19,7 @@ from evaluation.corpus import (
     validate_experiment,
     validate_public_configuration,
 )
+from evaluation.credentials import evaluation_credentials
 from evaluation.models import ContextProfile, ContextProfileSet, Experiment
 from evaluation.runner import (
     GENERATIONS_FILE,
@@ -49,9 +49,9 @@ def _configuration_snapshot(value: dict) -> dict:
         public = _checked_configuration({
             **public, **{key: value[key] for key in ("rule_id", "judge_model", "judge_parameters")},
         })
-    token = os.getenv("TUTOR_EVALUATION_TOKEN", "")
-    if token and token in json.dumps(public, ensure_ascii=False):
-        raise RunnerError("Evaluation credentials cannot enter a public notebook snapshot")
+    for credential in evaluation_credentials():
+        if credential in json.dumps(public, ensure_ascii=False):
+            raise RunnerError("Evaluation credentials cannot enter a public notebook snapshot")
     return public
 
 

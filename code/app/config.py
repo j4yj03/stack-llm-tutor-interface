@@ -19,7 +19,8 @@ except ImportError:
             "python-dotenv ist nicht installiert, aber '"
             + str(_ENV_FILE)
             + "' existiert. Installiere python-dotenv "
-            "(pip install python-dotenv) oder setze alle LLM_*-Variablen "
+            "(pip install python-dotenv) oder setze alle TUTOR_LLM_*, "
+            "EVALUATION_LLM_* und TUTOR_*-Variablen "
             "direkt als Umgebungsvariablen."
         ) from None
 else:
@@ -105,42 +106,42 @@ DATABASE_PATH = Path(
     )
 )
 
-# Neutrale LLM-Konfiguration (siehe AGENTS.md):
-#   LLM_API_MODE: saia | ollama
-#   LLM_BASE_URL: Basis-URL inkl. ggf. /v1
-#   LLM_API_KEY:  nur lokal in code/.env setzen
-LLM_API_MODE = os.getenv(
-    "LLM_API_MODE",
+# Tutor-LLM-Konfiguration (TUTOR_LLM_*; siehe AGENTS.md):
+#   TUTOR_LLM_API_MODE: saia | ollama
+#   TUTOR_LLM_BASE_URL: Basis-URL inkl. ggf. /v1
+#   TUTOR_LLM_API_KEY:  nur lokal in code/.env setzen
+TUTOR_LLM_API_MODE = os.getenv(
+    "TUTOR_LLM_API_MODE",
     "saia"
 ).strip().lower()
 
-LLM_BASE_URL = os.getenv(
-    "LLM_BASE_URL",
+TUTOR_LLM_BASE_URL = os.getenv(
+    "TUTOR_LLM_BASE_URL",
     "https://chat-ai.academiccloud.de/v1"
 ).rstrip("/")
 
-LLM_API_KEY = os.getenv(
-    "LLM_API_KEY",
+TUTOR_LLM_API_KEY = os.getenv(
+    "TUTOR_LLM_API_KEY",
     ""
 ).strip()
 
-LLM_MODEL = os.getenv(
-    "LLM_MODEL",
+TUTOR_LLM_MODEL = os.getenv(
+    "TUTOR_LLM_MODEL",
     "qwen3.8-27b"
 )
 
-LLM_TIMEOUT = _env_int("LLM_TIMEOUT", 180, 1)
-LLM_TEMPERATURE = _env_float("LLM_TEMPERATURE", 0.2, 0.0, 2.0)
-LLM_MAX_TOKENS = _env_int("LLM_MAX_TOKENS", 400, 1, 32768)
+TUTOR_LLM_TIMEOUT = _env_int("TUTOR_LLM_TIMEOUT", 180, 1)
+TUTOR_LLM_TEMPERATURE = _env_float("TUTOR_LLM_TEMPERATURE", 0.2, 0.0, 2.0)
+TUTOR_LLM_MAX_TOKENS = _env_int("TUTOR_LLM_MAX_TOKENS", 400, 1, 32768)
 
 # Wartezeit vor dem einen automatischen Wiederholungsversuch,
 # wenn das Gateway einen Chat-Aufruf mit HTTP 5xx abweist.
-LLM_RETRY_DELAY = _env_float("LLM_RETRY_DELAY", 2.0, 0.0)
+TUTOR_LLM_RETRY_DELAY = _env_float("TUTOR_LLM_RETRY_DELAY", 2.0, 0.0)
 
 # Reasoning/Thinking der Modelle unterdrücken
 # (didaktische Hints, keine Token-Verschwendung).
 # 1/true = aus (Standard), 0/false = zulassen.
-LLM_DISABLE_THINKING = _env_bool("LLM_DISABLE_THINKING", True)
+TUTOR_LLM_DISABLE_THINKING = _env_bool("TUTOR_LLM_DISABLE_THINKING", True)
 
 # Verifiziert am 15.09.2026 via GET /v1/models
 DEFAULT_ALLOWED_MODELS: Set[str] = {
@@ -152,13 +153,15 @@ DEFAULT_ALLOWED_MODELS: Set[str] = {
     "mistral-medium-3.5-128b",
     "glm-4.7",
     "glm-5.3-flash",
-    "meta-llama-3.1-8b-instruct"
+    "meta-llama-3.1-8b-instruct",
+    "claude-opus-5:latest",
+    "claude-haiku-5-5"
 }
 
 ALLOWED_MODELS: Set[str] = {
     model.strip()
     for model in os.getenv(
-        "LLM_ALLOWED_MODELS",
+        "TUTOR_LLM_ALLOWED_MODELS",
         ""
     ).split(",")
     if model.strip()
@@ -170,7 +173,7 @@ if not ALLOWED_MODELS:
     )
 
 # Das Default-Modell bleibt immer auswählbar.
-ALLOWED_MODELS.add(LLM_MODEL)
+ALLOWED_MODELS.add(TUTOR_LLM_MODEL)
 
 
 # Aktive Kontextoptionen der Tutor-Flows (Kommagetrennt in CONTEXT_OPTIONS).
@@ -321,9 +324,28 @@ TUTOR_ADAPTIVE_CONFUSION_PHRASES: List[str] = list(dict.fromkeys(
 ))
 
 EVALUATION_API_ENABLED = _env_bool("EVALUATION_API_ENABLED", False)
-EVALUATION_API_TOKEN = os.getenv("EVALUATION_API_TOKEN", "").strip()
-if EVALUATION_API_ENABLED and not EVALUATION_API_TOKEN:
-    raise RuntimeError("EVALUATION_API_TOKEN ist bei EVALUATION_API_ENABLED=1 erforderlich")
-EVALUATION_JUDGE_MODEL = os.getenv("EVALUATION_JUDGE_MODEL", "").strip()
+EVALUATION_JUDGE_LLM = os.getenv("EVALUATION_JUDGE_LLM", "").strip()
+
+# Optionale separate API fuer die Evaluation (Kostenverteilung):
+# leer bedeutet, dass der Judge denselben Endpoint wie der Tutor
+# (TUTOR_LLM_BASE_URL) und denselben Key (TUTOR_LLM_API_KEY) nutzt.
+# Basis-Endpoint, Key und API-Modus koennen abweichen; die
+# Modellallowlist bleibt gemeinsam konfiguriert.
+EVALUATION_LLM_BASE_URL = os.getenv("EVALUATION_LLM_BASE_URL", "").strip().rstrip("/")
+EVALUATION_LLM_API_KEY = os.getenv("EVALUATION_LLM_API_KEY", "").strip()
+# Leer = TUTOR_LLM_API_MODE. Erlaubt z. B. Tutor auf saia (OpenAI-
+# kompatibel) und Judge nativ auf anthropic (POST /v1/messages).
+EVALUATION_LLM_API_MODE = os.getenv("EVALUATION_LLM_API_MODE", "").strip().lower()
+
+# Geschütztes Auth-Secret der Evaluation-API: dasselbe Credential, das der
+# Judge tatsächlich nutzt (EVALUATION_LLM_API_KEY, sonst TUTOR_LLM_API_KEY).
+# Kein separates EVALUATION_API_TOKEN; der Header X-Evaluation-Token bleibt.
+# Provider-Keys niemals loggen, committen oder in Snapshots/URLs ausgeben.
+EVALUATION_API_SECRET = EVALUATION_LLM_API_KEY or TUTOR_LLM_API_KEY
+if EVALUATION_API_ENABLED and not EVALUATION_API_SECRET:
+    raise RuntimeError(
+        "EVALUATION_LLM_API_KEY (oder TUTOR_LLM_API_KEY) ist bei "
+        "EVALUATION_API_ENABLED=1 erforderlich"
+    )
 EVALUATION_JUDGE_TEMPERATURE = _env_float("EVALUATION_JUDGE_TEMPERATURE", 0.0, 0.0, 2.0)
 EVALUATION_JUDGE_MAX_TOKENS = _env_int("EVALUATION_JUDGE_MAX_TOKENS", 1200, 1, 32768)

@@ -47,14 +47,14 @@ LLM_BASE_URL=https://chat-ai.academiccloud.de/v1
 LLM_MODEL=qwen3.8-27b
 LLM_ALLOWED_MODELS=qwen3.8-27b,claude-...   # jede zu testende Generator-/Judge-Alias ergänzen
 EVALUATION_API_ENABLED=1
-EVALUATION_API_TOKEN=<nichtleeres Serversecret>
+EVALUATION_LLM_API_KEY=<nichtleeres Evaluation-Credential>  # Fallback: TUTOR_LLM_API_KEY
 EVALUATION_JUDGE_MODEL=<claude/gpt-alias>   # bewusst kein Default; muss in LLM_ALLOWED_MODELS stehen
 ```
 
 Clientseitig (Eval-Umgebung, NICHT in Dateien/Notebooks speichern):
 
 ```bash
-export TUTOR_EVALUATION_TOKEN=<gleiches Serversecret>
+export EVALUATION_LLM_API_KEY=<dasselbe Evaluation-Credential>  # Fallback: TUTOR_LLM_API_KEY
 ```
 
 Offline-Test der Umgebung (keine Netzaufrufe):
@@ -131,8 +131,8 @@ Voraussetzungen:
   cd code
   DATABASE_PATH=data/tutor-eval.db python -m uvicorn app.main:app --port 8000
   ```
-- `EVALUATION_API_ENABLED=1`, `EVALUATION_API_TOKEN=<secret>` gesetzt
-- Client: `TUTOR_EVALUATION_TOKEN=<dasselbe Secret>`
+- `EVALUATION_API_ENABLED=1`, `EVALUATION_LLM_API_KEY=<credential>` gesetzt (Fallback: `TUTOR_LLM_API_KEY`)
+- Client: dieselbe Kette (`EVALUATION_LLM_API_KEY`, sonst `TUTOR_LLM_API_KEY`)
 
 Ausführung:
 
@@ -189,7 +189,7 @@ Judge ist bewusst **kein** CLI-Subcommand, sondern Python-API. Voraussetzungen a
 
 ```text
 EVALUATION_API_ENABLED=1
-EVALUATION_API_TOKEN=<secret>
+EVALUATION_LLM_API_KEY=<credential>
 EVALUATION_JUDGE_MODEL=<claude-oder-gpt-alias>   # muss in LLM_ALLOWED_MODELS stehen
 ```
 
@@ -208,7 +208,7 @@ Dann mit eigener Freigabe live ausführen:
 ```python
 from evaluation.judge import execute_judge_run
 
-execute_judge_run(run_dir, "judge-001", execute_live=True)   # Token aus TUTOR_EVALUATION_TOKEN
+execute_judge_run(run_dir, "judge-001", execute_live=True)   # Credential aus EVALUATION_LLM_API_KEY (Fallback TUTOR_LLM_API_KEY)
 ```
 
 Offline auswerten und mit Human-Ratings vergleichen:

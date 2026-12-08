@@ -18,10 +18,16 @@ class OllamaNativeClient(LLMClient):
     Nativer Ollama-Client (POST /api/chat)
     als lokaler Entwicklungsfallback.
 
-    LLM_BASE_URL muss dann den Ollama-Server
+    TUTOR_LLM_BASE_URL muss dann den Ollama-Server
     ohne /v1 enthalten,
     z.B. http://127.0.0.1:11434.
+    Über base_url kann der Client einen anderen
+    Ollama-Server ansprechen; Standard ist die
+    konfigurierte Tutor-Basis-URL.
     """
+
+    def __init__(self, base_url: Optional[str] = None) -> None:
+        self.base_url = (base_url or config.TUTOR_LLM_BASE_URL).rstrip("/")
 
     def chat(
         self,
@@ -29,32 +35,35 @@ class OllamaNativeClient(LLMClient):
         model: Optional[str] = None,
         temperature: float = 0.2,
         max_tokens: int = 400,
-        json_output: bool = False
+        json_output: bool = False,
+        json_schema: Optional[dict] = None
     ) -> str:
         validate_messages(messages)
 
         payload: Dict[str, Any] = {
-            "model": model or config.LLM_MODEL,
+            "model": model or config.TUTOR_LLM_MODEL,
             "messages": messages,
             "stream": False,
-            "think": not config.LLM_DISABLE_THINKING,
+            "think": not config.TUTOR_LLM_DISABLE_THINKING,
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens
             }
         }
-        if json_output:
+        # Das Schema selbst bleibt ungenutzt; der native Fallback
+        # erzwingt nur den JSON-Modus (format="json").
+        if json_output or json_schema is not None:
             payload["format"] = "json"
 
         url = (
-            f"{config.LLM_BASE_URL.rstrip('/')}"
+            f"{self.base_url.rstrip('/')}"
             "/api/chat"
         )
 
         data = post_json(
             url,
             payload,
-            timeout=config.LLM_TIMEOUT
+            timeout=config.TUTOR_LLM_TIMEOUT
         )
 
         return self._extract_content(

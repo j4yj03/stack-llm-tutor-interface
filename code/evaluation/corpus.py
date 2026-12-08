@@ -14,10 +14,10 @@ Der Korpus trennt strikt:
 
 import hashlib
 import json
-import os
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from evaluation.credentials import evaluation_credentials
 from evaluation.models import (
     Case,
     ContextProfile,
@@ -81,9 +81,9 @@ def validate_public_configuration(value: dict) -> dict:
     digest = configuration_sha256(value["configuration"])
     if value.get("config_sha256") != digest:
         raise CorpusError("The public configuration hash does not match its snapshot")
-    token = os.getenv("TUTOR_EVALUATION_TOKEN", "")
-    if token and token in json.dumps(value["configuration"], ensure_ascii=False):
-        raise CorpusError("Evaluation credentials cannot enter a public configuration snapshot")
+    for credential in evaluation_credentials():
+        if credential in json.dumps(value["configuration"], ensure_ascii=False):
+            raise CorpusError("Evaluation credentials cannot enter a public configuration snapshot")
     return {"configuration": value["configuration"], "config_sha256": digest}
 
 

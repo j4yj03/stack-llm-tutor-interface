@@ -563,7 +563,7 @@ def test_transport_uses_local_token_but_never_records_it(tmp_path, monkeypatch):
     config = public_config()
     run_dir = make_run(tmp_path, config=config, interaction_script=SCRIPT)
     token = "test-only-evaluation-credential"
-    monkeypatch.setenv("TUTOR_EVALUATION_TOKEN", token)
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", token)
     transport = TutorTransport(config)
     headers = []
 
@@ -594,7 +594,7 @@ def test_transport_uses_local_token_but_never_records_it(tmp_path, monkeypatch):
 
 def test_returned_credential_echoes_are_redacted_recursively(monkeypatch):
     token = "private-local-evaluation-token"
-    monkeypatch.setenv("TUTOR_EVALUATION_TOKEN", token)
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", token)
     returned = runner._extract_returned({
         "hint": "Echo " + token,
         "adaptation": {"secret": token, "nested": [token]},
@@ -1140,12 +1140,12 @@ def test_actual_api_active_config_selector_evidence_and_credentials_roundtrip(mo
     monkeypatch.setattr(config, "TUTOR_DIAGNOSIS_MODE", "provided")
     monkeypatch.setattr(config, "TUTOR_RESPONSE_FORMAT", "text")
     monkeypatch.setattr(config, "EVALUATION_API_ENABLED", True)
-    monkeypatch.setattr(config, "EVALUATION_API_TOKEN", token)
-    monkeypatch.setenv("TUTOR_EVALUATION_TOKEN", token)
+    monkeypatch.setattr(config, "EVALUATION_API_SECRET", token)
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", token)
     monkeypatch.setenv("TUTOR_LEVEL_1_MAX_WORDS", "9")
     monkeypatch.setattr(requests.sessions.Session, "request", lambda *args, **kwargs: pytest.fail("External network is forbidden"))
     profile = PROFILES["base"]
-    payload = build_request_payload(CASE, profile, None, main.LLM_MODEL)
+    payload = build_request_payload(CASE, profile, None, main.TUTOR_LLM_MODEL)
     payload["stack"]["learning_goals"] = ["HIDDEN_SELECTOR_GOAL"]
     with TestClient(main.app) as client:
         assert client.get("/api/evaluation/config").status_code == 401

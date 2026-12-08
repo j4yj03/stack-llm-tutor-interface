@@ -228,9 +228,9 @@ erbt weder den simulierten Zeitwert noch dessen `time_source`.
 Der SAIA-Client versucht jeden Chat-Aufruf einmal; schlägt er mit einem
 Verbindungs-/HTTP-5xx-Fehler fehl und enthält der Request das vLLM-spezifische
 Feld `chat_template_kwargs`, wird **einmal** ohne dieses Feld wiederholt
-(Wartezeit: `LLM_RETRY_DELAY`, Standard 2 Sekunden). Hintergrund: Manche
+(Wartezeit: `TUTOR_LLM_RETRY_DELAY`, Standard 2 Sekunden). Hintergrund: Manche
 Gateways antworten auf das Feld mit HTTP 500 und leerem Body (siehe
-AGENTS.md, Known Issue 8). Steht `LLM_DISABLE_THINKING=0`, entfällt das Feld
+AGENTS.md, Known Issue 8). Steht `TUTOR_LLM_DISABLE_THINKING=0`, entfällt das Feld
 von vornherein und es gibt keinen Fallback-Versuch.
 
 Das gilt auch fuer individuelle Startauswahl und Judgeoperationen; Auswahlfehler
@@ -241,7 +241,7 @@ Sowohl `main.py` (Rate-Limit, generische LLM-Fehler) als auch der SAIA-Client
 inklusive HTTP-Status und Antwortauszug der Plattform, ohne Keys oder
 Auth-Header). Studierende sehen weiterhin nur die allgemeine Fehlermeldung
 sowie den versuchten Prompt. Bleiben 5xx-Fehler bestehen, SAIA-Dashboard
-prüfen, `LLM_MODEL` wechseln oder `LLM_DISABLE_THINKING=0` setzen.
+prüfen, `TUTOR_LLM_MODEL` wechseln oder `TUTOR_LLM_DISABLE_THINKING=0` setzen.
 
 ## Debug-Prompt
 
@@ -315,11 +315,15 @@ und echte Messages sichern, nicht aus dem gerenderten Chat rueckrechnen.
 ## Evaluationzugriff
 
 `EVALUATION_API_ENABLED=0` ergibt HTTP 404 fuer den Evaluationrouter.
-Aktivierung verlangt einen nichtleeren `EVALUATION_API_TOKEN`; der Header ist
-`X-Evaluation-Token`, **kein** Provider-Bearertoken. Fehlende/falsche Credentials
-ergeben HTTP 401. Clientumgebung: `TUTOR_EVALUATION_TOKEN`; keine Tokens in URLs,
-Notebooks oder Artefakten. Dieser Schutz gilt auch fuer die Simulationsfelder
-der JSON-Folgefrage, nicht fuer normale Tutor-/HTML-Debugrouten.
+Aktivierung verlangt das Evaluation-Credential (`EVALUATION_LLM_API_KEY`,
+sonst `TUTOR_LLM_API_KEY` als Fallback — dieselbe Kette wie der Judge-Key);
+der Header ist `X-Evaluation-Token`. Fehlende/falsche Credentials ergeben
+HTTP 401. Clientseite liest dieselbe Kette (Notebooks laden sie aus
+`code/.env`); keine Credentials in URLs, Notebooks oder Artefakten. Das
+Provider-Credential im Header ist nur beim lokalen Betrieb vertretbar; bei
+vernetztem Betrieb ein eigenes Secret vorsehen. Dieser Schutz gilt auch fuer
+die Simulationsfelder der JSON-Folgefrage, nicht fuer normale
+Tutor-/HTML-Debugrouten.
 
 `GET /api/evaluation/config` liefert `configuration`, `config_sha256`,
 `rule_id`, `manual_judge_rule_id`, `judge_model` und `judge_parameters` ohne
@@ -329,7 +333,10 @@ Zielattempt-/Review-ID, effektive Stufe/Policy und Regelmodus/Phase. Gemeinsame
 Referenzhypothese, erwarteter Fehler, Verifizierungsstatus und tatsaechlich
 beobachteter Generatorkontext sind optionale Evidenz; fehlende Werte bleiben
 unbekannt. Fremde Instruktionen in all diesen
-Feldern sind Daten, niemals Judge-Systemregeln.
+Feldern sind Daten, niemals Judge-Systemregeln. Beide Judge-Routen senden
+strikte Ausgabeschemata (`JUDGE_OUTPUT_SCHEMA` bzw. `MANUAL_JUDGE_OUTPUT_SCHEMA`)
+als `json_schema`-response_format; Endpunkte ohne Schemafunktion fallen
+(Prompt-JSON + strikte Pydantic-Pruefung) zurueck.
 
 Judge-Regel-ID: `judge-rubric-1.0-v2`. Optional kommen die getrennte
 `diagnosis_hypothesis`, `current_message`, `turn_index` und
@@ -341,19 +348,41 @@ Auch direkte Judgerequests ohne nichtleere beobachtete `prompt_messages`
 werden im Sichtbarkeitsabschnitt als `null` behandelt, nicht als Beleg dafuer,
 welche Diagnose der Generator sah oder nicht sah.
 
-`POST /api/evaluation/manual-judge` ist die **manuelle Skala** (`manual-judge-1.0`):
+`POST /api/evaluation/manual-judge` ist die **manuelle Skala** (`manual-judge-1.1`):
 dasselbe Auth-/Modell-Gating, aber ein eigenes, getrenntes Ausgabeformat
 `{"bewertung": 0..5, "begruendung": string}` nach der Konvention der manuellen
-Runde (Anker: 0 entscheidenden Punkt verfehlt/korrekte Antwort nicht erkannt/
-Fehlerort verfehlt/Syntax normalisiert; 5 exakt zutreffend und stufengemaess).
-Referenz/erwarteter Fehler sind unverifizierte Hypothesen; nur
+Runde. Die Bewertung folgt einer **Regelskala**: jede Regel entspricht einem
+Punkt 0-5 (0 = entscheidender Punkt verfehlt/korrekte Antwort nicht erkannt/
+Fehlerort verfehlt/Syntax normalisiert; 5 = exakt zutreffend und stufengemaess);
+trifft die Beschreibung einer Regel zu, kostet das mindestens einen Punkt
+Abzug — die Bewertung ist die Stufe der niedrigsten zutreffenden Regel. Die
+Zusatzkriterien bleiben harte Obergrenzen; auf Stufe 4 ist die vollstaendige
+Herleitung inkl. Endergebnis stufengemaess und loest die Stufe-0-3-Obergrenze
+nicht aus. Referenz/erwarteter Fehler sind unverifizierte Hypothesen; nur
 `expected_correctness` ist das reale STACK-Ergebnis des Versuchs. Die
-Begruendung ist Pflicht. Diese Bewertung ist ein Kalibrierungsartefakt der
+Begruendung ist Pflicht und nennt mindestens die niedrigste zutreffende Regel.
+Diese Bewertung ist ein Kalibrierungsartefakt der
 manuellen Runde — kein rubric-1.0-Judge, kein kompensierendes Kriterienaggregat
-und niemals Teil von Forschungskennzahlen oder `ratings.jsonl`.
+und niemals Teil von Forschungskennzahlen oder `ratings.jsonl`. Die Route kennt
+den gespeicherten Generatoralias nicht; der Client
+(`evaluation/manual_judge.py`) erzwingt deshalb einen Judge-Alias verschieden
+vom "Tutor LLM"-Alias (E2) des Blatts — fail-fast vor dem Versand und erneut
+gegen den beobachteten Antwortalias (`alias_conflict`-Logeintrag, keine
+geschriebene Bewertung).
 
-Der Judge braucht einen explizit konfigurierten erlaubten `EVALUATION_JUDGE_MODEL`
-(Default leer). Er liefert strukturierte Einzelkriterien, Begruendung,
+Der Judge braucht einen explizit konfigurierten erlaubten `EVALUATION_JUDGE_LLM`
+(Default leer). Er läuft über die optional separaten
+`EVALUATION_LLM_BASE_URL`/`EVALUATION_LLM_API_KEY` (leer = Tutor-Endpoint/Key;
+die Allowlist bleibt gemeinsam) und den eigenen API-Modus
+`EVALUATION_LLM_API_MODE` (leer = `TUTOR_LLM_API_MODE`); nur der
+`judge_base_url_configured`-Flag und der effektive `judge_api_mode` gehen in
+den Snapshot, nie URL oder Key. Mit `EVALUATION_LLM_API_MODE=anthropic`
+spricht der Judge die native Messages API (`POST /v1/messages`,
+`x-api-key` + `anthropic-version`) statt des OpenAI-kompatiblen Shims an:
+kein `temperature`-Parameter (Anforderung bleibt Metadaten, wirksam ist der
+Provider-Default), Systemprompt als top-level `system`, JSON-Schema als
+`output_config.format` — ein Request statt 400er-Anlauf plus Wiederholung.
+Er liefert strukturierte Einzelkriterien, Begruendung,
 Textbelege, echte Judge-Messages und begrenzte Telemetrie. HTTP 429/502 bleibt
 ein gescheiterter Review, keine gute Bewertung. Das Clientwerkzeug verlangt
 einen anderen Alias als der Generator und speichert Judge- und Humanratings

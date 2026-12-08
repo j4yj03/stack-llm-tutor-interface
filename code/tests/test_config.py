@@ -85,8 +85,8 @@ def test_runtime_configuration_defaults(clean_configuration_environment):
         "TUTOR_POLICY_MODE": "tutor",
         "TUTOR_RESPONSE_FORMAT": "text",
         "TUTOR_RULES_ID": "default-policy",
-        "LLM_TEMPERATURE": 0.2,
-        "LLM_MAX_TOKENS": 400,
+        "TUTOR_LLM_TEMPERATURE": 0.2,
+        "TUTOR_LLM_MAX_TOKENS": 400,
         "TUTOR_ASK_ACTIVATING_QUESTION": True,
         "TUTOR_HIDE_HINT_LEVEL": True,
         "TUTOR_ENFORCE_WORD_LIMIT": True,
@@ -99,8 +99,8 @@ def test_runtime_configuration_defaults(clean_configuration_environment):
             "ich verstehe nicht", "keine ahnung", "ich weiss nicht", "no idea"
         ],
         "EVALUATION_API_ENABLED": False,
-        "EVALUATION_API_TOKEN": "",
-        "EVALUATION_JUDGE_MODEL": "",
+        "EVALUATION_API_SECRET": "",
+        "EVALUATION_JUDGE_LLM": "",
         "EVALUATION_JUDGE_TEMPERATURE": 0.0,
         "EVALUATION_JUDGE_MAX_TOKENS": 1200
     }
@@ -123,17 +123,17 @@ def test_runtime_configuration_defaults(clean_configuration_environment):
     ("TUTOR_RESPONSE_FORMAT", "json"),
     ("TUTOR_RULES_ID", " "),
     ("HINT_LEVELS_PATH", ""),
-    ("LLM_TEMPERATURE", "nan"),
-    ("LLM_TEMPERATURE", "inf"),
-    ("LLM_TEMPERATURE", "-0.1"),
-    ("LLM_TEMPERATURE", "2.1"),
-    ("LLM_MAX_TOKENS", "0"),
-    ("LLM_MAX_TOKENS", "32769"),
-    ("LLM_MAX_TOKENS", "1.5"),
-    ("LLM_DISABLE_THINKING", "maybe"),
-    ("LLM_TIMEOUT", "0"),
-    ("LLM_RETRY_DELAY", "nan"),
-    ("LLM_RETRY_DELAY", "-1"),
+    ("TUTOR_LLM_TEMPERATURE", "nan"),
+    ("TUTOR_LLM_TEMPERATURE", "inf"),
+    ("TUTOR_LLM_TEMPERATURE", "-0.1"),
+    ("TUTOR_LLM_TEMPERATURE", "2.1"),
+    ("TUTOR_LLM_MAX_TOKENS", "0"),
+    ("TUTOR_LLM_MAX_TOKENS", "32769"),
+    ("TUTOR_LLM_MAX_TOKENS", "1.5"),
+    ("TUTOR_LLM_DISABLE_THINKING", "maybe"),
+    ("TUTOR_LLM_TIMEOUT", "0"),
+    ("TUTOR_LLM_RETRY_DELAY", "nan"),
+    ("TUTOR_LLM_RETRY_DELAY", "-1"),
     ("TUTOR_ADAPTIVE_ENABLED", "maybe"),
     ("TUTOR_ADAPTIVE_AFTER_SECONDS", "-1"),
     ("TUTOR_ADAPTIVE_AFTER_SECONDS", "inf"),
@@ -170,8 +170,8 @@ def test_runtime_environment_controls_are_independent(
         "TUTOR_POLICY_MODE": "general",
         "TUTOR_RESPONSE_FORMAT": "structured",
         "TUTOR_RULES_ID": "condition-b",
-        "LLM_TEMPERATURE": "2",
-        "LLM_MAX_TOKENS": "32768",
+        "TUTOR_LLM_TEMPERATURE": "2",
+        "TUTOR_LLM_MAX_TOKENS": "32768",
         "TUTOR_ADAPTIVE_ENABLED": "yes",
         "TUTOR_ADAPTIVE_AFTER_SECONDS": "0",
         "TUTOR_ADAPTIVE_STEP": "2",
@@ -193,8 +193,8 @@ def test_runtime_environment_controls_are_independent(
     assert values["TUTOR_POLICY_MODE"] == "general"
     assert values["TUTOR_RESPONSE_FORMAT"] == "structured"
     assert values["TUTOR_RULES_ID"] == "condition-b"
-    assert values["LLM_TEMPERATURE"] == 2.0
-    assert values["LLM_MAX_TOKENS"] == 32768
+    assert values["TUTOR_LLM_TEMPERATURE"] == 2.0
+    assert values["TUTOR_LLM_MAX_TOKENS"] == 32768
     assert values["TUTOR_ADAPTIVE_ENABLED"] is True
     assert values["TUTOR_ADAPTIVE_AFTER_SECONDS"] == 0.0
     assert values["TUTOR_ADAPTIVE_STEP"] == 2
@@ -231,12 +231,12 @@ def test_hint_policy_path_resolves_against_base_directory(
 
 
 @pytest.mark.parametrize("token", ["", "   "])
-def test_evaluation_api_requires_token_when_enabled(
+def test_evaluation_api_requires_credential_when_enabled(
     clean_configuration_environment, monkeypatch, token
 ):
     monkeypatch.setenv("EVALUATION_API_ENABLED", "1")
-    monkeypatch.setenv("EVALUATION_API_TOKEN", token)
-    with pytest.raises(RuntimeError, match="EVALUATION_API_TOKEN"):
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", token)
+    with pytest.raises(RuntimeError, match="EVALUATION_LLM_API_KEY"):
         runpy.run_path(config.__file__)
 
 
@@ -244,11 +244,21 @@ def test_evaluation_configuration_does_not_select_implicit_judge(
     clean_configuration_environment, monkeypatch
 ):
     monkeypatch.setenv("EVALUATION_API_ENABLED", "true")
-    monkeypatch.setenv("EVALUATION_API_TOKEN", "offline-test-token")
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", "offline-test-key")
     values = runpy.run_path(config.__file__)
     assert values["EVALUATION_API_ENABLED"] is True
-    assert values["EVALUATION_API_TOKEN"] == "offline-test-token"
-    assert values["EVALUATION_JUDGE_MODEL"] == ""
+    assert values["EVALUATION_API_SECRET"] == "offline-test-key"
+    assert values["EVALUATION_JUDGE_LLM"] == ""
+
+
+def test_evaluation_api_secret_falls_back_to_tutor_key(
+    clean_configuration_environment, monkeypatch
+):
+    monkeypatch.setenv("EVALUATION_API_ENABLED", "1")
+    monkeypatch.delenv("EVALUATION_LLM_API_KEY", raising=False)
+    monkeypatch.setenv("TUTOR_LLM_API_KEY", "offline-tutor-key")
+    values = runpy.run_path(config.__file__)
+    assert values["EVALUATION_API_SECRET"] == "offline-tutor-key"
 
 
 def test_config_fails_fast_when_env_file_exists_without_dotenv(monkeypatch):

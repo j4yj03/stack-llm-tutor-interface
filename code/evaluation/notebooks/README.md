@@ -17,16 +17,22 @@ flowchart LR
 
 | Notebook | Aufgabe | Modi |
 |---|---|---|
-| [`manuelle_runde.ipynb`](manuelle_runde.ipynb) | **Zyklus Teil 1:** liest die Studierendenantworten der Rxx-Blätter, sendet sie interaktiv je Hilfestufe an `POST /api/tutor/start` (Kontextflags aus Spalte C2) und überträgt die Tutorantwort in die Stufenzeile (A=Stufe, C=Antwort). Bewertung/Grund (D/E) werden nie angetastet; Backup vor dem ersten Schreiben; Log `tutor_log.csv`. | `demo` (Trockenlauf) / `live` + `EXECUTE_LIVE` |
-| [`llm_bewertung.ipynb`](llm_bewertung.ipynb) | **Zyklus Teil 2:** bewertet die Tutorantworten mit einem zweiten Modell über die geschützte Route `POST /api/evaluation/manual-judge` (`manual-judge-1.0`, 0-5 + Begründung nach den Ankern der [Auswertung der Erstantworten](../../../docs/eval/auswertung_erstantworten_AZ.md)) und schreibt Spalten F/G. Zeigt Stufenverteilungen und — sobald die menschliche Bewertung (D/E) eingetragen ist — den Kalibrierungsvergleich Human ↔ LLM. | `demo` / `live` + `EXECUTE_LIVE` |
+| [`manuelle_runde.ipynb`](manuelle_runde.ipynb) | **Zyklus Teil 1:** liest die Studierendenantworten der Rxx-Blätter, sendet sie interaktiv je Hilfestufe an `POST /api/tutor/start` (Kontextflags aus Spalte C2) und überträgt die Tutorantwort in die Stufenzeile (A=Stufe, B=stufenspezifischer Systemprompt-Teil aus `prompt_messages`, C=Antwort, D=grobe Token-Schätzung der Antwort; D2 erhält den stufenunabhängigen Basis-Systemprompt unter "Tutor LLM Systempromt"; E2 den genutzten Tutor-Modellalias). Bewertung/Grund (E/F) werden nie angetastet; Backup vor dem ersten Schreiben; Log `tutor_log.csv`. Optionaler Provider-Abgleich über die Management-API (`GET {PROVIDER_MANAGEMENT_API_URL}/manage/logs`, Bearer-Token aus Umgebung oder `code/.env`, Rückblick max. 24 h; nur Status-200-Versuche werden ±2 s gegen das Tutor-Log gematcht, mit Modellabgleich gegen `model_returned` — abweichende Paare (z. B. anderer Verkehr auf dem Key) werden als Modellabweichung gemeldet und nie übertragen) schreibt gemessene Werte als `tokens (€cost)` in Spalte D — nur in Zeilen mit vorhandener Tutorantwort (Spalte C); Zeilen ohne Tutorantwort bleiben unberührt. | `demo` (Trockenlauf) / `live` + `EXECUTE_LIVE` |
+| [`llm_bewertung.ipynb`](llm_bewertung.ipynb) | **Zyklus Teil 2:** bewertet die Tutorantworten mit einem zweiten Modell über die geschützte Route `POST /api/evaluation/manual-judge` (`manual-judge-1.1`, 0-5-Regelskala + Begründung nach den Ankern der [Auswertung der Erstantworten](../../../docs/eval/auswertung_erstantworten_AZ.md)) und schreibt die Spalten "Judge LLM Bewertung" (G) und "Judge LLM Begründung" (H). Der Judge-Alias (F2 "Judge LLM") wird je Blatt einzeln aus der beobachteten Antwort gesetzt; G1/G2 "Judge LLM Systempromt" und H1/H2 "Judge LLM Userpromt" halten den beobachteten Prompt (der komplette Prompt je Zeile wird nicht mehr in die Mappe geschrieben; die frühere Spalte I "LLM Promt" wird beim nächsten Lauf entfernt). Zeigt Stufenverteilungen und — sobald die menschliche Bewertung (E/F) eingetragen ist — den Kalibrierungsvergleich Human ↔ LLM. | `demo` / `live` + `EXECUTE_LIVE` |
 
 Gemeinsame Regeln beider Notebooks: Die Arbeitsmappe ist die einzige Quelle
 für Kontextflags (C2) und Systemprompt (D2); gefüllte Zellen werden ohne
 explizites Flag nicht überschrieben; Fehlzeilen werden per erneuten Lauf
 (Resume) versucht; Logs (`tutor_log.csv`, `*.manual_judge_log.jsonl`)
-dokumentieren jeden Live-Call. LLM-Bewertungen (F/G) sind Kalibrierungsartefakte —
-getrennt von Human (D/E) und `judge-rubric-1.0-v2`, nie in
-Forschungskennzahlen.
+dokumentieren jeden Live-Call. Judge-LLM-Bewertungen (G/H) sind
+Kalibrierungsartefakte — getrennt von Human (E/F) und `judge-rubric-1.0-v2`,
+nie in Forschungskennzahlen.
+
+Geschützte Anfragen (Teil 2): `llm_bewertung.ipynb` lädt das Client-Credential
+`EVALUATION_LLM_API_KEY` (Fallback `TUTOR_LLM_API_KEY`, dieselbe Kette wie
+beim Server-Judge) beim Notebookstart automatisch aus der lokalen `code/.env`,
+sofern die Umgebungsvariablen nicht bereits gesetzt sind; der Wert wird nie
+angezeigt oder gespeichert.
 
 Ergebnisdokumentation der realen Runde:
 [auswertung_llm_bewertung_realrunde.md](../../../docs/eval/auswertung_llm_bewertung_realrunde.md).

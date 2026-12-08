@@ -107,7 +107,7 @@ feststehen. Die aktuelle Serverkonfiguration ist in `app/config.py`,
 | Diagnose | `TUTOR_DIAGNOSIS_MODE=provided\|model\|none`, Herkunft und Unsicherheit des gelieferten Fehlerkontexts |
 | Tutorregeln | `TUTOR_RULES_ID`, `TUTOR_POLICY_MODE=tutor\|general`, `TUTOR_ASK_ACTIVATING_QUESTION`, `TUTOR_HIDE_HINT_LEVEL`, `TUTOR_ENFORCE_WORD_LIMIT` |
 | Stufenpolicy | Pro Stufe `name`, `goal`, `may_include`, `must_not_include`, `max_words`, Schritte-/Endloesungsfreigabe und `max_solution_steps` |
-| Generierung | `LLM_MODEL`, `LLM_ALLOWED_MODELS`, `LLM_API_MODE`, `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_DISABLE_THINKING`, `LLM_TIMEOUT`, `LLM_RETRY_DELAY` |
+| Generierung | `TUTOR_LLM_MODEL`, `TUTOR_LLM_ALLOWED_MODELS`, `TUTOR_LLM_API_MODE`, `TUTOR_LLM_TEMPERATURE`, `TUTOR_LLM_MAX_TOKENS`, `TUTOR_LLM_DISABLE_THINKING`, `TUTOR_LLM_TIMEOUT`, `TUTOR_LLM_RETRY_DELAY` |
 | Format | `TUTOR_RESPONSE_FORMAT=text\|structured`; strukturierte Ausgabe trennt `hint` und `diagnosis_hypothesis` |
 | Start | `TUTOR_START_MODE=fixed\|individual`, `TUTOR_START_LEVEL`, explizite Zielstufe oder serverseitige Auswahl |
 | Anpassung | `TUTOR_ADAPTIVE_ENABLED`, `TUTOR_ADAPTIVE_AFTER_SECONDS`, `TUTOR_ADAPTIVE_CONFUSION_PHRASES`, `TUTOR_ADAPTIVE_STEP`, `TUTOR_ADAPTIVE_MAX_LEVEL` |
@@ -336,8 +336,9 @@ verfuegbar sein. Snapshot und Hash dieser Inputs vorab sichern.
 Die isolierte Tutorinstanz benoetigt eine eigene `DATABASE_PATH`.
 `GET /api/evaluation/config` liefert bei expliziter Aktivierung und gueltigem
 `X-Evaluation-Token` eine oeffentliche Konfiguration mit `config_sha256`.
-`EVALUATION_API_TOKEN` bleibt serverseitig; der Client liest
-`TUTOR_EVALUATION_TOKEN` lokal. Token und API-Key nicht in Manifest, URL oder
+Das Auth-Secret ist dieselbe Credential-Kette wie beim Judge-Key:
+`EVALUATION_LLM_API_KEY`, sonst `TUTOR_LLM_API_KEY`; Client und Server
+nutzen dieselbe Kette. Credentials nicht in Manifest, URL oder
 Prompt schreiben; sie bleiben in den jeweiligen Auth-Headern, nicht in Logs
 oder oeffentlichen Konfigurationssnapshots. Die echte lokale `.env` wird weder
 zur Dokumentationspruefung ausgelesen noch protokolliert.
@@ -431,10 +432,11 @@ technischen Bilanz. Keine erfundenen Antwortzeiten, Ratings oder Gesamtqualitaet
 ## 8. Optionaler Zweitmodell-Judge
 
 Der Judge ist implementiert, aber nicht automatisch Bestandteil eines Laufs.
-`POST /api/evaluation/judge` erfordert `EVALUATION_API_ENABLED=1`, ein gesetztes
-`EVALUATION_API_TOKEN` und den Header `X-Evaluation-Token`; deaktiviert liefert
+`POST /api/evaluation/judge` erfordert `EVALUATION_API_ENABLED=1`, das
+Evaluation-Credential (`EVALUATION_LLM_API_KEY`, sonst `TUTOR_LLM_API_KEY`)
+und den Header `X-Evaluation-Token`; deaktiviert liefert
 die Route 404, ungueltiger Zugang 401. Ein explizites
-`EVALUATION_JUDGE_MODEL` und gegebenenfalls angeforderter Alias muessen erlaubt
+`EVALUATION_JUDGE_LLM` und gegebenenfalls angeforderter Alias muessen erlaubt
 sein. Der Client prueft, dass der Judgealias vom gespeicherten Generatoralias
 abweicht. Unterschiedliche Aliase beweisen keine unabhaengigen Modellgewichte.
 

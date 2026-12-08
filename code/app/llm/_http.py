@@ -58,7 +58,8 @@ def _raise_for_http_error(
         raise LLMAuthError(
             "Authentifizierung fehlgeschlagen: "
             f"HTTP {status} von {url}. "
-            "API-Key prüfen (LLM_API_KEY). "
+            "API-Key prüfen (TUTOR_LLM_API_KEY bzw. "
+            "EVALUATION_LLM_API_KEY). "
             f"Antwort={response.text[:MAX_ERROR_BODY_LENGTH]}"
         )
 

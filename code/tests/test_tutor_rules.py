@@ -45,7 +45,7 @@ def api(monkeypatch, chat_store):
     monkeypatch.setattr(config, "TUTOR_RESPONSE_FORMAT", "text")
     monkeypatch.setattr(config, "TUTOR_ADAPTIVE_ENABLED", False)
     monkeypatch.setattr(config, "EVALUATION_API_ENABLED", True)
-    monkeypatch.setattr(config, "EVALUATION_API_TOKEN", "test-evaluation-token")
+    monkeypatch.setattr(config, "EVALUATION_API_SECRET", "test-evaluation-token")
     with TestClient(main.app) as client:
         yield client, fake, chat_store
 
@@ -59,8 +59,8 @@ def payload(level=0):
 
 def test_stage_zero_and_configured_generation_are_observed(api, monkeypatch):
     client, fake, store = api
-    monkeypatch.setattr(config, "LLM_TEMPERATURE", 0.7)
-    monkeypatch.setattr(config, "LLM_MAX_TOKENS", 720)
+    monkeypatch.setattr(config, "TUTOR_LLM_TEMPERATURE", 0.7)
+    monkeypatch.setattr(config, "TUTOR_LLM_MAX_TOKENS", 720)
     result = client.post("/api/tutor/start", json=payload()).json()
     assert result["hint_level"] == result["baseline_hint_level"] == 0
     assert result["stage"] == "diagnostic"
@@ -257,7 +257,7 @@ def test_task_condition_and_script_roundtrip_through_actual_api(api, monkeypatch
     options = {
         "run_dir": tmp_path / "roundtrip", "corpus_path": None, "profiles_path": CODE_DIR / "evaluation/data/context_profiles.json",
         "tasks_dir": CODE_DIR / "tasks", "case_ids": ["task-prod-missing-term-001"], "profile_ids": ["custom"],
-        "custom_flags": flags, "hint_levels": [0], "level_mode": "server_start", "model": config.LLM_MODEL,
+        "custom_flags": flags, "hint_levels": [0], "level_mode": "server_start", "model": config.TUTOR_LLM_MODEL,
         "mode": "live", "base_url": "http://testserver", "allow_task_derived_cases": True,
         "interaction_script": [{"message": "Ich verstehe nicht.", "elapsed_seconds": 200, "confusion_signal": True}],
     }
@@ -282,7 +282,7 @@ def test_cli_task_case_payload_is_valid_for_actual_api(api):
     client, _fake, _store = api
     case = cases_from_tasks(CODE_DIR / "tasks")[0]
     profile = load_profiles(CODE_DIR / "evaluation/data/context_profiles.json").by_id()["diagnosis_feedback"]
-    response = client.post("/api/tutor/start", json=build_request_payload(case, profile, 1, config.LLM_MODEL))
+    response = client.post("/api/tutor/start", json=build_request_payload(case, profile, 1, config.TUTOR_LLM_MODEL))
     assert response.status_code == 200
 
 
@@ -303,7 +303,7 @@ def test_optional_judge_roundtrip_does_not_enter_human_metrics(api, monkeypatch,
     from evaluation.report import CHOICE_FIELDS, LIKERT_FIELDS, build_report
 
     client, _fake, _store = api
-    monkeypatch.setattr(config, "EVALUATION_JUDGE_MODEL", "judge-test")
+    monkeypatch.setattr(config, "EVALUATION_JUDGE_LLM", "judge-test")
     monkeypatch.setattr(config, "ALLOWED_MODELS", {*config.ALLOWED_MODELS, "judge-test"})
     judgement = {"ratings": {**{name: 4 for name in LIKERT_FIELDS},
                               **{name: "unklar" for name in CHOICE_FIELDS}},
@@ -311,11 +311,11 @@ def test_optional_judge_roundtrip_does_not_enter_human_metrics(api, monkeypatch,
                  "justification": "Hypothesenvergleich, keine Verifizierung.", "evidence": []}
     fake_judge = FakeClient()
     fake_judge.answers = [json.dumps(judgement)]
-    monkeypatch.setattr(evaluation_api, "create_llm_client", lambda: fake_judge)
+    monkeypatch.setattr(evaluation_api, "create_llm_client", lambda *args, **kwargs: fake_judge)
     run_dir = tmp_path / "generator-and-judge"
     flags = {name: name in {"include_question_text", "include_student_answer"} for name in PROFILE_FLAG_NAMES}
     prepare_run(run_dir, None, CODE_DIR / "evaluation/data/context_profiles.json",
-                ["task-prod-missing-term-001"], ["custom"], flags, [1], config.LLM_MODEL,
+                ["task-prod-missing-term-001"], ["custom"], flags, [1], config.TUTOR_LLM_MODEL,
                 "live", "http://testserver", tasks_dir=CODE_DIR / "tasks", allow_task_derived_cases=True)
     def transport(method, url, body, timeout):
         response = client.request(method, url, json=body if method == "POST" else None,

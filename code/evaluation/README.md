@@ -63,7 +63,7 @@ Zweitmodellratings bleiben getrennt. Konzept:
 | `data/` | Profile und aelterer Fixture-Korpus; optional spaeter `cases_research.jsonl` fuer verifizierte externe Bewertung |
 | `experiments/` | Protocol-2-Piloten `rule_comparison.json`, `start_comparison.json`, `adaptation_comparison.json`; historische Protocol-1-Presets bleiben unveraendert |
 | `notebooks/testbench.ipynb` | **Interaktive Testbench**: Fall-/Profil-/Stufenwahl, Kontext-Checkboxen, Request-/Prompt-Vorschau, Demo/Live/Analyse, Checks, Ratings im Notebook, Tabellen/Diagramme und Export |
-| `notebooks/manuelle_runde.ipynb` | **Manuelle Runde (Excel → Tutor → Excel)**: liest Studierendenantworten aus dem Bewertungsarbeitsbuch, sendet sie interaktiv je Hilfestufe an die Tutor-API und überträgt die Antworten zurück (Zeile je Stufe; Bewertung/Grund werden nie angetastet; Backup + Log) |
+| `notebooks/manuelle_runde.ipynb` | **Manuelle Runde (Excel → Tutor → Excel)**: liest Studierendenantworten aus dem Bewertungsarbeitsbuch, sendet sie interaktiv je Hilfestufe an die Tutor-API und überträgt die Antworten zurück (Zeile je Stufe: C=Antwort, D=Token-Schätzung bzw. gemessener Wert `Tokens (€Preis)` aus dem optionalen Provider-Abgleich, B=stufenspezifischer Systemprompt-Teil, D2=stufenunabhängiger Basis-Systemprompt unter "Tutor LLM Systempromt", E2=Tutor-Modellalias; Bewertung/Grund in E/F werden nie angetastet; der Provider-Abgleich schreibt Messwerte nur in Zeilen mit vorhandener Tutorantwort und nur bei übereinstimmendem Modell (`attempt.model` vs. `model_returned`); abweichende Paare werden als Modellabweichung gemeldet, nie still übertragen; Backup + Log) |
 | `notebooks/llm_bewertung.ipynb` | **LLM-Bewertung (Zyklus Teil 2)**: bewertet die Tutorantworten über die geschützte `manual-judge`-Route in die Spalten F/G, zeigt Stufenverteilungen und den Kalibrierungsvergleich Human ↔ LLM, sobald die menschliche Bewertung (D/E) eingetragen ist |
 | `notebooks/README.md` | Beschreibt alle Notebooks und den manuellen Evaluationszyklus |
 | `notebooks/auswertung.ipynb` | Historischer Offline-Artefaktleser; alte Aggregationen nicht als aktuellen Bedingungsreport behandeln |
@@ -275,7 +275,8 @@ python -m jupyterlab evaluation/notebooks/testbench.ipynb
 4. Fuer echte Tutorhinweise: `MODE = 'live'`, explizites `MODEL` aus der
     Server-Allowlist, neue `RUN_ID`, `BASE_URL` der isolierten Instanz und
     `EXECUTE_LIVE = True`. Providerkeys bleiben auf dem Server;
-    geschuetzte Funktionen nutzen separat den lokalen Clienttoken.
+    geschuetzte Funktionen nutzen dasselbe Evaluation-Credential
+    (EVALUATION_LLM_API_KEY, sonst TUTOR_LLM_API_KEY) wie der Server.
 5. Automatische Checks und Tabellen auswerten; Hinweise fallweise unter
    verschiedenen Profilen vergleichen. Fachliche Ratings im Notebookformular
    speichern oder den neutralen CSV-Bogen extern bewerten und importieren.
@@ -406,7 +407,8 @@ python -m evaluation plan --cases evaluation/imports/task_cases.jsonl --experime
 ausfuehrbare Pilotplaene, keine durchgefuehrte Studie oder optimierte Konfiguration.
 Vor Bedingungenvergleichen je Deployment einen eindeutigen `condition_id`,
 Modellalias und einen beobachteten erwarteten Konfigurationshash festlegen.
-Das jeweilige Serversecret fuer geschuetzte Preflights/Simulation setzen; Planung
+Das Evaluation-Credential (EVALUATION_LLM_API_KEY, sonst TUTOR_LLM_API_KEY)
+fuer geschuetzte Preflights/Simulation setzen; Planung
 bleibt ohne Netzwerk. Der Notebookstandard ist kleiner als das volle Presetraster.
 
 Export bleibt `readiness="draft"`, `response_origin="synthetic_fixture"`,
@@ -462,6 +464,13 @@ und der Systemprompt werden aus der Template-Mappe
 Versuche erzeugen Warnblaetter (die API lehnt leere Antworten ab). Kontrollen:
 korrekt erster Versuch je einzigartiger Form (`**`/`^` als dieselbe Potenz
 gelesen), falsch erster Versuch je als `control` markierter Hypothese.
+Je Rxx-Blatt ergänzt der Export die Modellherkunft: **E1/E2 = "Tutor LLM"**
+mit dem Generatoralias (`TUTOR_LLM_MODEL`), den Systemprompt-Kopf
+**D1 = "Tutor LLM Systempromt"** sowie die einheitlichen Titel
+**F1 = "Judge LLM"**, **G1 = "Judge LLM Systempromt"** und **H1 = "Judge
+LLM Userpromt"**. Der Judge-Alias (F2) wird bewusst **nicht** beim Export gesetzt:
+er gehört je Blatt einzeln in den Judge-Lauf, weil eine Mappe mehrere
+Judge-Modelle enthalten kann.
 
 Research-Konsequenzen: Fehlende Versuchsstatuswerte sind ein Fehler, keine
 Schätzung. Eine 33-Versuche-Verteilung gehört ins Arbeitsbuch; der
@@ -472,14 +481,32 @@ und [../../docs/eval/auswertung_erstantworten_AZ.md](../../docs/eval/auswertung_
 
 ### Manuelle Skala: LLM-Bewertung des Arbeitsbuchs
 
-Die Spalten **LLM Bewertung** (F) und **LLM Begründung** (G) der Rxx-Blaetter
-nehmen die Bewertung durch ein zweites Modell in der 0-5-Konvention der
-manuellen Runde auf (Anker und Kriterien:
+Die Spalten **Judge LLM Bewertung** (G) und **Judge LLM Begründung** (H) der
+Rxx-Blaetter nehmen die Bewertung durch ein zweites Modell in der 0-5-Konvention
+der manuellen Runde auf (Anker und Kriterien:
 [auswertung_erstantworten_AZ.md](../../docs/eval/auswertung_erstantworten_AZ.md)).
+Der Manual-Judge ergänzt fehlende Modellherkunftsblöcke je Blatt idempotent
+(E1/E2 = "Tutor LLM" mit dem Generatoralias, Titel F1/G1/H1 wie oben; live aus
+der geschützten Konfiguration bzw. der Antwort, offline aus der lokalen
+Konfiguration) — bestehende Blöcke mit abweichendem Alias werden auf den
+autorisativen Wert aktualisiert, Fremdinhalte sind ein Fehler. Der
+**Judge-Alias (F2 = "Judge LLM") wird JE BLATT EINZELN** aus der beobachteten
+Judge-Antwort geschrieben — nie alle Blätter gleichzeitig, weil eine Mappe
+mehrere Judge-Modelle enthalten kann. Mappen mit den alten Titeln
+"Evaluations LLM", "Evaluations Systempromt", "Judge Systempromt",
+"Judge Userpromt", "LLM Bewertung" oder "LLM Begründung" werden beim nächsten
+Lauf auf die neuen Titel umbenannt. Zusätzlich entsteht je Blatt der Kopf
+**G1/G2 = "Judge LLM Systempromt"** (Systemprompt des Bewertungsläufs aus der
+Antwort) und **H1/H2 = "Judge LLM Userpromt"** (USER-Teil des Bewertungsprompts
+der ersten bewerteten Zeile des Blatts; gefüllte H2-Zellen bleiben stehen,
+weil der USER-Teil je Zeile variiert). Der komplette Prompt je Zeile wird
+bewusst **nicht** in die Mappe geschrieben (die frühere Spalte I "LLM Promt"
+wird beim nächsten Lauf automatisch entfernt); die beobachteten Prompts liegen
+in der Serverantwort bzw. im Judge-Log.
 Transport ist die geschützte Route `POST /api/evaluation/manual-judge`
-(Regel `manual-judge-1.0`) — kein direkter Providerzugriff vom Client. Die
+(Regel `manual-judge-1.1`) — kein direkter Providerzugriff vom Client. Die
 manuelle Skala ist ein **Kalibrierungsartefakt**: getrennt von Humanratings
-(Spalten D/E) und von rubric-1.0-Judge-Ratings (`judge-rubric-1.0-v2`); sie
+(Spalten E/F) und von rubric-1.0-Judge-Ratings (`judge-rubric-1.0-v2`); sie
 wird nie in `ratings.jsonl`, Berichte oder Forschungskennzahlen importiert
 und nie mit den 0-5-Humanwerten gemittelt.
 
@@ -495,9 +522,16 @@ python -m evaluation manual-judge \
 python -m evaluation manual-judge --workbook ... --task ... --execute-live
 ```
 
-Bedingungen: Server mit `EVALUATION_API_ENABLED=1`, `EVALUATION_API_TOKEN`
-(= Client-`TUTOR_EVALUATION_TOKEN`) und explizitem erlaubten
-`EVALUATION_JUDGE_MODEL`, das vom Generatoralias verschieden ist. Der Client
+Bedingungen: Server mit `EVALUATION_API_ENABLED=1`, Evaluation-Credential
+`EVALUATION_LLM_API_KEY` (sonst `TUTOR_LLM_API_KEY` als Fallback; dieselbe
+Kette auf Client und Server) und explizitem erlaubten
+`EVALUATION_JUDGE_LLM`, das vom Generatoralias verschieden ist. Der Client
+erzwingt das: gleicht der konfigurierte Judge-Alias mit dem gespeicherten
+"Tutor LLM"-Alias (E2) eines zu bewertenden Blatts überein, bricht der Lauf
+vor dem ersten Request ab; widerspricht der beobachtete Antwort-Alias dem
+gespeicherten Generatoralias, wird kein Rating geschrieben und der Konflikt
+als `alias_conflict` geloggt (Alias-Verschiedenheit bleibt trotzdem kein
+Beweis unabhängiger Modellgewichte). Der Client
 liest zuerst die geschützte Konfiguration (aktive Policy als Evidenz), sendet
 dann je Zeile einen strikten Request (Hint-SHA-256, Stufe/Phase, Stufenregel,
 Referenzhypothese, erwartete Korrektheit aus dem realen STACK-Status des
@@ -506,11 +540,18 @@ und Transportfehler brechen ab (keine stillen Wiederholungen); jede Bewertung
 wird sofort in F/G geschrieben und in `*.manual_judge_log.jsonl` geloggt.
 Backup-Kopie vor dem ersten Schreiben.
 
-Betriebshinweise (beobachtet 2026-12-07): Einzelne 502er sind meist
+Betriebshinweise (beobachtet 2026-12-07): Einzelne 502er haben zwei Ursachen,
+die der Fehlerrecord im Log (`*.manual_judge_log.jsonl`) über das neue Feld
+`server_detail` benennt — HTTP 502 mit leerem Client-`detail` ohne dieses Feld
+stammt aus älteren Läufen:
+`Evaluation judge returned an invalid structured judgement.` = meist
 **Token-Truncation** des Judge-Antwort-JSON bei `EVALUATION_JUDGE_MAX_TOKENS`
-zu klein (bei Temperatur 0.0 deterministisch je Zeile). Serverlog nennt die
-Ursache (`manual-judge <id> invalid structured judgement` mit raw head/tail).
-Abhilfe: `EVALUATION_JUDGE_MAX_TOKENS` erhöhen (z. B. 3000) und den fehlgeschlagenen
+zu klein (bei Temperatur 0.0 deterministisch je Zeile);
+`Evaluation judge generation failed.` = SAIA-/Upstream-Fehler (meist
+vorübergehend). Der Serverlog nennt zusätzlich Details
+(`manual-judge <id> invalid structured judgement` mit raw head/tail bzw.
+`generation failed` mit Fehlerklasse). Abhilfe: bei Truncation
+`EVALUATION_JUDGE_MAX_TOKENS` erhöhen (z. B. 3000) und den fehlgeschlagenen
 Lauf erneut starten — Resume überspringt gefüllte F/G-Zellen, Fehlzeilen
 werden erneut versucht. Ein End-to-End-Durchlauf über 155 Zeilen (mit
 Resume-Neustarts) erzeugt je Stufe eine vollständige 0-5-Verteilung im
@@ -552,16 +593,21 @@ verifizierten Korpus; doppelte Kontroll-/Hauptrasterzellen werden abgewiesen.
 ### Zugriff und Judge
 
 Serverseitig bleiben Evaluationsrouten per `EVALUATION_API_ENABLED=0`
-deaktiviert (`404`). Aktiviert: nichtleerer `EVALUATION_API_TOKEN` erforderlich,
-bei fehlendem/falschem Header `X-Evaluation-Token` HTTP 401. Auf dem Client
-heisst die Umgebungsvariable **`TUTOR_EVALUATION_TOKEN`**, nicht
-`EVALUATION_API_TOKEN`; niemals Tokenwerte in Request-URLs, Snapshots oder
-Notebooks speichern. Der Token authentifiziert Evaluation, nicht den Provider.
+deaktiviert (`404`). Aktiviert: Evaluation-Credential erforderlich,
+bei fehlendem/falschem Header `X-Evaluation-Token` HTTP 401. Auth-Secret ist
+dasselbe Credential, das der Judge-Key nutzt: **`EVALUATION_LLM_API_KEY`**,
+sonst `TUTOR_LLM_API_KEY` (Fallback wie beim Judge); niemals Credentialwerte
+in Request-URLs, Snapshots oder Notebooks speichern. `llm_bewertung.ipynb`
+setzt die Clientvariable beim Notebookstart automatisch aus der lokalen
+`code/.env` (`EVALUATION_LLM_API_KEY`, Fallback `TUTOR_LLM_API_KEY`),
+sofern sie nicht bereits in der Umgebung steht; der Wert bleibt unausgegeben.
+Das Provider-Credential im Header ist nur beim lokalen Betrieb vertretbar;
+bei vernetztem Betrieb ein eigenes Secret vorsehen.
 
 `GET /api/evaluation/config` liefert geheimnisfreien Tutor-Snapshot/hash sowie
 Judge-`rule_id`, `judge_model`, `judge_parameters`. Es macht keinen
 Provideraufruf. Der Judge ist optional und startet nie implizit nach einer
-Generierung oder einem Report. Server-`EVALUATION_JUDGE_MODEL` hat absichtlich
+Generierung oder einem Report. Server-`EVALUATION_JUDGE_LLM` hat absichtlich
 keinen Defaultalias, muss vor Nutzung explizit gesetzt und erlaubt sein.
 Defaultparameter sind Temperatur `0.0`, Max-Tokens `1200`;
 aktuelle Judge-Regel-ID ist `judge-rubric-1.0-v2`.
@@ -583,7 +629,7 @@ manifest = prepare_judge_run(
 Beispielalias bewusst ersetzen; Vorbereitung prueft keine Live-Allowlist.
 Ohne gespeicherte Erfolge, Korpusreferenz oder vollstaendige Policy wird
 abgebrochen. `execute_judge_run(..., execute_live=True)` verlangt eigene
-Livefreigabe, gueltigen Clienttoken, aktivierten Server und einen **anderen**
+Livefreigabe, gueltiges Evaluation-Credential, aktivierten Server und einen **anderen**
 Alias als den bekannten Generatoralias jedes Targets. Ein neuer Judge-Run-ID
 ist unveraenderlich; Resume pinnt die beobachtete Judgekonfiguration separat.
 

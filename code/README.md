@@ -132,8 +132,9 @@ manuelle Bewertungsarbogen im AZ-Layout. Details und Kommandos:
 
 Optionale Zweitmodellratings laufen ueber `POST /api/evaluation/judge`, nie
 direkt vom Client zum Provider. Server: `EVALUATION_API_ENABLED=0` als Default,
-lokaler `EVALUATION_API_TOKEN`, expliziter `EVALUATION_JUDGE_MODEL`. Client:
-`TUTOR_EVALUATION_TOKEN` als `X-Evaluation-Token`. Judgealias und Generatoralias
+Evaluation-Credential (`EVALUATION_LLM_API_KEY`, sonst `TUTOR_LLM_API_KEY` als
+Fallback — dieselbe Kette wie der Judge-Key), expliziter `EVALUATION_JUDGE_LLM`.
+Client: dieselbe Kette als `X-Evaluation-Token`. Judgealias und Generatoralias
 muessen fuer die Zweitmodellstudie verschieden sein. Experten- und
 Modellratings bleiben getrennt; es gibt keine kompensierende Gesamtnote.
 Judge v2 (`judge-rubric-1.0-v2`) beruecksichtigt getrennte Hypothesen,

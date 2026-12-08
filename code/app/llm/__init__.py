@@ -1,3 +1,4 @@
+from app.llm.anthropic import AnthropicMessagesClient
 from app.llm.base import (
     LLMAuthError,
     LLMClient,
@@ -12,6 +13,7 @@ from app.llm.saia import SAIClient
 
 
 __all__ = [
+    "AnthropicMessagesClient",
     "LLMAuthError",
     "LLMClient",
     "LLMConnectionError",

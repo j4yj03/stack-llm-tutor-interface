@@ -39,8 +39,12 @@ class LLMClient:
         model: Optional[str] = None,
         temperature: float = 0.2,
         max_tokens: int = 400,
-        json_output: bool = False
+        json_output: bool = False,
+        json_schema: Optional[dict] = None
     ) -> str:
+        """json_schema impliziert JSON-Ausgabe; Backends nutzen das
+        Schema, soweit der Provider es unterstützt (sonst nur den
+        JSON-Modus)."""
         raise NotImplementedError
 
 

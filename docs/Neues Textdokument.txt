@@ -11,7 +11,7 @@ JavaScript sollte nicht generisch sein
 sollet für alle Fragen, die EIN Eingabefeld haben
 
 
-Mittwoch 18.11.25
+Mittwoch 18.11.26
 
 Evalutation Vorgehen:
 
@@ -34,5 +34,14 @@ händisch bewerten
 bspw. als Score 0 - 5 (wie gut trifft er die Erwartung)
 
 
-Mittwoch 25.11.25
+Mittwoch 25.11.26
 
+
+Mittwoch 02.11.26:
+
+create "validation" Excelsheet
+
+do llm evaluation first
+
+Add "small mistakes" to systempromt
+document progress

@@ -117,7 +117,7 @@ def test_json_override_applies_to_explicit_policy_path(hint_policy_path, monkeyp
 def test_per_level_overrides_take_precedence_without_templating(hint_policy_path, monkeypatch):
     monkeypatch.setenv("TUTOR_HINT_POLICY_JSON", '{"1":{"max_words":30,"name":"JSON name"}}')
     environment = {
-        "NAME": "{student_answer.__class__} ${LLM_API_KEY}",
+        "NAME": "{student_answer.__class__} ${TUTOR_LLM_API_KEY}",
         "GOAL": "A configurable goal.",
         "MAX_WORDS": "40",
         "MAX_SOLUTION_STEPS": "2",
@@ -130,7 +130,7 @@ def test_per_level_overrides_take_precedence_without_templating(hint_policy_path
         monkeypatch.setenv(f"TUTOR_LEVEL_1_{suffix}", value)
     level = HintPolicy(hint_policy_path).get(1)
     assert level == {
-        "name": "{student_answer.__class__} ${LLM_API_KEY}",
+        "name": "{student_answer.__class__} ${TUTOR_LLM_API_KEY}",
         "goal": "A configurable goal.",
         "max_words": 40,
         "max_solution_steps": 2,

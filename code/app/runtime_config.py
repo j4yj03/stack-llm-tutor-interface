@@ -30,13 +30,13 @@ def public_configuration(policy: HintPolicy) -> Dict:
         "schema_version": "tutor-config-1",
         "hint_policy": policy.levels,
         "generation": {
-            "model": config.LLM_MODEL,
-            "api_mode": config.LLM_API_MODE,
-            "temperature": config.LLM_TEMPERATURE,
-            "max_tokens": config.LLM_MAX_TOKENS,
-            "disable_thinking_requested": config.LLM_DISABLE_THINKING,
-            "timeout": config.LLM_TIMEOUT,
-            "retry_delay": config.LLM_RETRY_DELAY
+            "model": config.TUTOR_LLM_MODEL,
+            "api_mode": config.TUTOR_LLM_API_MODE,
+            "temperature": config.TUTOR_LLM_TEMPERATURE,
+            "max_tokens": config.TUTOR_LLM_MAX_TOKENS,
+            "disable_thinking_requested": config.TUTOR_LLM_DISABLE_THINKING,
+            "timeout": config.TUTOR_LLM_TIMEOUT,
+            "retry_delay": config.TUTOR_LLM_RETRY_DELAY
         },
         "tutor_rules": {
             "rules_id": config.TUTOR_RULES_ID,
@@ -76,9 +76,11 @@ def public_configuration(policy: HintPolicy) -> Dict:
 
 def configuration_hash(configuration: Dict) -> str:
     excluded = {
-        "api_key", "llm_api_key", "token", "evaluation_api_token",
+        "api_key", "llm_api_key", "tutor_llm_api_key", "evaluation_llm_api_key",
+        "token", "evaluation_api_token", "evaluation_api_secret",
         "authorization", "password", "secret", "credentials",
-        "base_url", "llm_base_url", "allowed_models", "llm_allowed_models",
+        "base_url", "llm_base_url", "tutor_llm_base_url", "evaluation_llm_base_url",
+        "allowed_models", "llm_allowed_models", "tutor_llm_allowed_models",
         "configuration_hash", "config_hash"
     }
 

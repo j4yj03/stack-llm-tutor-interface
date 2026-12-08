@@ -94,9 +94,9 @@ bestimmte optimale Policy:
 
 ```dotenv
 DATABASE_PATH=data/tutor-evaluation.db
-LLM_MODEL=qwen3.8-27b
-LLM_TEMPERATURE=0.2
-LLM_MAX_TOKENS=400
+TUTOR_LLM_MODEL=qwen3.8-27b
+TUTOR_LLM_TEMPERATURE=0.2
+TUTOR_LLM_MAX_TOKENS=400
 TUTOR_RULES_ID=pilot-provided-fixed
 TUTOR_START_MODE=fixed
 TUTOR_START_LEVEL=0
@@ -109,7 +109,7 @@ EVALUATION_API_TOKEN=<lokal-erzeugter-token>
 ```
 
 Den Tokenplatzhalter durch ein lokales Secret ersetzen. Der Providerzugang
-(`LLM_API_MODE`, `LLM_BASE_URL`, gegebenenfalls `LLM_API_KEY`) muss ebenfalls
+(`TUTOR_LLM_API_MODE`, `TUTOR_LLM_BASE_URL`, gegebenenfalls `TUTOR_LLM_API_KEY`) muss ebenfalls
 konfiguriert sein. Modellalias und Allowlist muessen zur Instanz passen.
 Keys und Tokens niemals in Notebookzellen, URLs oder Laufartefakte eintragen.
 
@@ -213,7 +213,7 @@ Bewertungen benoetigen eine Begruendung. Danach die Berichtszellen erneut
 ausfuehren. Raster: [code/evaluation/rubric.md](code/evaluation/rubric.md).
 
 Der optionale Zweitmodell-Judge braucht auf dem Server einen expliziten
-`EVALUATION_JUDGE_MODEL` aus der Allowlist. Im Notebook `JUDGE_MODEL` auf einen
+`EVALUATION_JUDGE_LLM` aus der Allowlist. Im Notebook `JUDGE_MODEL` auf einen
 anderen Alias als den Generator setzen, eine neue `JUDGE_RUN_ID` waehlen und
 erst bei gewollter Bewertung `EXECUTE_JUDGE_LIVE = True` aktivieren.
 Vorbereitung und Bewertung verwenden gespeicherte erfolgreiche Liveausgaben.

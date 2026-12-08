@@ -38,8 +38,9 @@ historische Belege lassen; zum Aktualisieren keine Providercalls starten.
 - Skripte enthalten ggf. fest kodierte URLs/Modelle und machen bei direktem Aufruf echte Netzwerkzugriffe.
 - Keine API-Keys in Skripte einbetten – Keys gehören ausschließlich in `code/.env`.
 - Keine Evaluationstokens zu diesen Requests hinzufuegen. Aktueller Zugriff
-  verwendet serverseitig `EVALUATION_API_TOKEN`, clientseitig
-  `TUTOR_EVALUATION_TOKEN` im Header `X-Evaluation-Token`, nicht alte URLs.
+  verwendet server- und clientseitig die Evaluation-Credential-Kette
+  `EVALUATION_LLM_API_KEY` (sonst `TUTOR_LLM_API_KEY`) im Header
+  `X-Evaluation-Token`, nicht alte URLs.
 - Stage 0, individuelle Startwahl, synthetische Diagnosehypothesen, neue
   Bedingungshashes und gewichtetes Generator-/Judgebudget sind hier nicht
   implementiert. Den vorhandenen Evaluationsrunner nutzen, nicht einen zweiten

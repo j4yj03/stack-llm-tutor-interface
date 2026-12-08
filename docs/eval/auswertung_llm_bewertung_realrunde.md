@@ -16,13 +16,15 @@ Stand: 2026-12-07. Ergänzt [auswertung_erstantworten_AZ.md](auswertung_erstantw
 
 ## Datenumfang
 
-- Arbeitsbuch `docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx`,
+- Arbeitsbuch: Kopie `docs/eval/manuell_erstantworten/real_klausur_erstantworten - GLM5.3FLASH.xlsx`,
   Blätter R01–R33, je Stufe 0–4 eine Zeile (Spalte C = Tutorantwort aus
   `manuelle_runde.ipynb`).
 - **155 bewertete Zeilen** = 31 sendbare Blätter × 5 Stufen; R17/R18 (leere
   Versuche, nicht API-sendbar) bleiben unbewertet.
-- Log: `real_klausur_erstantworten.manual_judge_log.jsonl` — 179 Einträge
-  (155 `written` + 24 Fehler-Einträge der Retries), alle `review_id` eindeutig.
+- Log: das erhaltene `real_klausur_erstantworten.manual_judge_log.jsonl`
+  belegt **diesen Pass nicht** (0/155 Begründungen passen) — es gehört zum
+  qwen-Judge-Pass und enthält seit 18:57 auch Einträge der neuen kleinen Runde;
+  siehe B5 und `docs/diagnose_judge_rubrik_und_provider_abgleich_2026-12-07.md`.
 
 ## Ergebnisse
 
@@ -75,6 +77,19 @@ nichtleer und beziehen sich auf den Tutorhinweis bzw. die erwartete
 Korrektheit; negative Bewertungen (≤ 2) erklären den entscheidenden
 Fehlbereich. Das erfüllt die Konvention der manuellen Runde.
 
+**B5 — Zwei Judge-Pässe über dieselben Tutorantworten (Ergänzung 2026-12-07
+Abend).** Diese Auswertung dokumentiert den **glm-Pass** (Judge glm-5.3-flash,
+Kopie `…- GLM5.3FLASH.xlsx`). Über dieselben 155 qwen-Tutorantworten existiert
+ein zweiter, log-belegter **qwen-Pass** (Judge qwen3.8-27b = Generatoralias,
+Same-Model; Kopie `…-QWEn.xlsx`, Begründungen 155/155 im Log). Die Bewertungen
+unterscheiden sich in 85/155 Zellen. Der qwen-Pass zeigt auf Stufe 4 die
+Fehlanwendung der Zusatzkriterien (8×1, Mittel dort 3,97 statt 4,77), der
+glm-Pass nicht — die Fehlanwendung ist modellabhängig und ein Same-Model-Phänomen.
+Beide Pässe sind getrennte Kalibrierungsbeobachtungen und werden nie gemischt.
+Details: `docs/diagnose_judge_rubrik_und_provider_abgleich_2026-12-07.md`.
+(Die im Störfall genannten 24 Fehler-Einträge sind im erhaltenen Log nicht
+vorhanden; die Logbestände der beiden Pässe sind nicht konsolidiert.)
+
 ## Störfall und Behebung (Reproduzierbarkeit)
 
 - Erstes Bulk-Limit `EVALUATION_JUDGE_MAX_TOKENS=1200` erzeugte **24 502er**
@@ -109,8 +124,9 @@ Fehlbereich. Das erfüllt die Konvention der manuellen Runde.
 
 | Artefakt | Ort |
 |---|---|
-| Bewertungsarbeitsbuch (F/G gefüllt) | `docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx` |
-| Judge-Log | `docs/eval/manuell_erstantworten/real_klausur_erstantworten.manual_judge_log.jsonl` |
+| Bewertungsarbeitsbuch glm-Pass (F/G gefüllt) | `docs/eval/manuell_erstantworten/real_klausur_erstantworten - GLM5.3FLASH.xlsx` |
+| Bewertungsarbeitsbuch qwen-Pass (F/G gefüllt) | `docs/eval/manuell_erstantworten/real_klausur_erstantworten-QWEn.xlsx` |
+| Judge-Log (belegt nur den qwen-Pass; seit 18:57 auch die neue kleine Runde) | `docs/eval/manuell_erstantworten/real_klausur_erstantworten.manual_judge_log.jsonl` |
 | Serverroute | `POST /api/evaluation/manual-judge` (`app/evaluation_api.py`, `manual-judge-1.0`) |
 | Client/CLI | `evaluation/manual_judge.py`, `python -m evaluation manual-judge` |
 | Notebook (Zyklushälfte 2) | `code/evaluation/notebooks/llm_bewertung.ipynb` |

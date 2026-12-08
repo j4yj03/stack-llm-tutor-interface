@@ -63,21 +63,21 @@ def test_diagnosis_modes_remove_provided_context_and_feedback(monkeypatch, mode,
 
 
 def test_public_configuration_records_effective_settings_without_secrets(hint_policy, monkeypatch):
-    monkeypatch.setattr(config, "LLM_API_KEY", "test-provider-secret")
-    monkeypatch.setattr(config, "LLM_BASE_URL", "https://user:password@private-upstream.invalid/")
-    monkeypatch.setattr(config, "EVALUATION_API_TOKEN", "test-evaluation-secret")
+    monkeypatch.setattr(config, "TUTOR_LLM_API_KEY", "test-provider-secret")
+    monkeypatch.setattr(config, "TUTOR_LLM_BASE_URL", "https://user:password@private-upstream.invalid/")
+    monkeypatch.setattr(config, "EVALUATION_API_SECRET", "test-evaluation-secret")
     monkeypatch.setattr(config, "ALLOWED_MODELS", {"not-a-selected-model"})
     values = public_configuration(hint_policy)
     assert values["schema_version"] == "tutor-config-1"
     assert values["hint_policy"] == hint_policy.levels
     assert values["generation"] == {
-        "model": config.LLM_MODEL,
-        "api_mode": config.LLM_API_MODE,
-        "temperature": config.LLM_TEMPERATURE,
-        "max_tokens": config.LLM_MAX_TOKENS,
-        "disable_thinking_requested": config.LLM_DISABLE_THINKING,
-        "timeout": config.LLM_TIMEOUT,
-        "retry_delay": config.LLM_RETRY_DELAY
+        "model": config.TUTOR_LLM_MODEL,
+        "api_mode": config.TUTOR_LLM_API_MODE,
+        "temperature": config.TUTOR_LLM_TEMPERATURE,
+        "max_tokens": config.TUTOR_LLM_MAX_TOKENS,
+        "disable_thinking_requested": config.TUTOR_LLM_DISABLE_THINKING,
+        "timeout": config.TUTOR_LLM_TIMEOUT,
+        "retry_delay": config.TUTOR_LLM_RETRY_DELAY
     }
     assert values["tutor_rules"] == {
         "rules_id": config.TUTOR_RULES_ID,
@@ -160,7 +160,8 @@ def test_configuration_hash_excludes_credentials_allowlists_and_its_own_hash(hin
     values = public_configuration(hint_policy)
     original = configuration_hash(values)
     values.update({
-        "LLM_API_KEY": "any-test-secret", "EVALUATION_API_TOKEN": "test-token",
+        "TUTOR_LLM_API_KEY": "any-test-secret", "EVALUATION_LLM_API_KEY": "test-token",
+        "EVALUATION_API_SECRET": "test-secret",
         "allowed_models": ["different-model"], "configuration_hash": "self-reference"
     })
     values["generation"].update({

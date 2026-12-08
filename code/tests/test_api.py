@@ -337,7 +337,7 @@ def test_moodle_context_survives_html_chat_and_next_hint(client, llm, start_para
     start_params.update({
         "question_text": "  " + question + "  ",
         "ans1": "7*%e^(x^3-3*%e^x)+1",
-        "model": main_module.LLM_MODEL
+        "model": main_module.TUTOR_LLM_MODEL
     })
     initial = client.get("/start", params=start_params)
     assert initial.status_code == 200

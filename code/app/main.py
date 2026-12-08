@@ -23,7 +23,7 @@ from app.chat_store import ChatStore
 from app.config import (
     ALLOWED_MODELS,
     DEBUG_MODE,
-    LLM_MODEL,
+    TUTOR_LLM_MODEL,
     MAX_CHAT_MESSAGE_LENGTH,
     MAX_HINT_LEVEL,
     MAX_HISTORY_MESSAGES,
@@ -135,7 +135,7 @@ def select_model(
 ) -> str:
     selected_model = (
         requested_model
-        or LLM_MODEL
+        or TUTOR_LLM_MODEL
     )
 
     if selected_model not in ALLOWED_MODELS:
@@ -285,8 +285,8 @@ def generate_hint(
         tutor_answer = create_llm_client().chat(
             messages=messages,
             model=selected_model,
-            temperature=config.LLM_TEMPERATURE,
-            max_tokens=config.LLM_MAX_TOKENS,
+            temperature=config.TUTOR_LLM_TEMPERATURE,
+            max_tokens=config.TUTOR_LLM_MAX_TOKENS,
             json_output=config.TUTOR_RESPONSE_FORMAT == "structured",
         )
     except LLMRateLimitError as exc:
@@ -369,8 +369,8 @@ def select_start_level(stack: StackContext, requested: Optional[int], model: str
             )}, {"role": "user", "content": preview},
         ]
         try:
-            raw = create_llm_client().chat(messages, model=model, temperature=config.LLM_TEMPERATURE,
-                                           max_tokens=config.LLM_MAX_TOKENS, json_output=True)
+            raw = create_llm_client().chat(messages, model=model, temperature=config.TUTOR_LLM_TEMPERATURE,
+                                           max_tokens=config.TUTOR_LLM_MAX_TOKENS, json_output=True)
             chosen = json.loads(raw)
             if (not isinstance(chosen, dict) or set(chosen) != {"hint_level", "reason"}
                     or type(chosen["hint_level"]) is not int
@@ -527,7 +527,7 @@ def health():
     return {
         "status": "ok",
         "tasks_loaded": len(TASKS),
-        "default_model": LLM_MODEL,
+        "default_model": TUTOR_LLM_MODEL,
         "config_sha256": configuration_hash(public_configuration(HINT_POLICY)),
         "rules_id": config.TUTOR_RULES_ID,
     }

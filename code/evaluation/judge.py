@@ -1,7 +1,8 @@
 """Offline preparation, explicitly gated model judging and separate summaries.
 
 Transport: (method, url, payload, timeout) -> (status, body, error_kind, detail).
-The default transport reads TUTOR_EVALUATION_TOKEN only while dispatching; neither
+The default transport reads the evaluation credential (EVALUATION_LLM_API_KEY,
+otherwise TUTOR_LLM_API_KEY) only while dispatching; neither
 credentials nor transport error bodies enter artifacts. An injected budget must
 implement wait_for_budget(cost: int) -> float and share the run's event journals.
 Dispatch is serial: judge starts cost 2; legacy/unweighted generator starts cost
@@ -24,6 +25,7 @@ from urllib.parse import urlsplit
 
 from evaluation import report, runner
 from evaluation.corpus import load_cases, sha256_file, sha256_json
+from evaluation.credentials import evaluation_credential
 
 
 JUDGE_RULE_ID = "judge-rubric-1.0-v2"
@@ -422,9 +424,12 @@ class JudgeRequestBudget:
 def _request_transport(method: str, url: str, payload: Optional[dict], timeout: float) -> runner.TransportOutcome:
     import requests
 
-    token = os.getenv("TUTOR_EVALUATION_TOKEN", "")
+    token = evaluation_credential()
     if not token:
-        raise JudgeRunError("TUTOR_EVALUATION_TOKEN is required for live evaluation requests.")
+        raise JudgeRunError(
+            "The evaluation credential (EVALUATION_LLM_API_KEY or TUTOR_LLM_API_KEY)"
+            " is required for live evaluation requests."
+        )
     try:
         response = requests.request(
             method, url, json=payload if method == "POST" else None,
@@ -552,8 +557,11 @@ def execute_judge_run(
     run_dir = Path(run_dir).resolve()
     directory, manifest, jobs = _load_checked(run_dir, judge_run_id)
     dispatch = transport or _request_transport
-    if transport is None and not os.getenv("TUTOR_EVALUATION_TOKEN", ""):
-        raise JudgeRunError("TUTOR_EVALUATION_TOKEN is required for live evaluation requests.")
+    if transport is None and not evaluation_credential():
+        raise JudgeRunError(
+            "The evaluation credential (EVALUATION_LLM_API_KEY or TUTOR_LLM_API_KEY)"
+            " is required for live evaluation requests."
+        )
     events = _read_jsonl(directory / "events.jsonl")
     results = [item for item in _read_jsonl(directory / RESULTS_FILE) if item.get("execution_source") == JUDGE_SOURCE]
     if not resume and (results or any(event.get("event") == "attempt_started" for event in events)):

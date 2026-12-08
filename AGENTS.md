@@ -373,20 +373,20 @@ DATABASE_PATH
 Current model settings include:
 
 ```text
-LLM_API_MODE
-LLM_BASE_URL
-LLM_API_KEY
-LLM_MODEL
-LLM_TEMPERATURE
-LLM_MAX_TOKENS
-LLM_TIMEOUT
-LLM_RETRY_DELAY
-LLM_DISABLE_THINKING
+TUTOR_LLM_API_MODE
+TUTOR_LLM_BASE_URL
+TUTOR_LLM_API_KEY
+TUTOR_LLM_MODEL
+TUTOR_LLM_TEMPERATURE
+TUTOR_LLM_MAX_TOKENS
+TUTOR_LLM_TIMEOUT
+TUTOR_LLM_RETRY_DELAY
+TUTOR_LLM_DISABLE_THINKING
 ALLOWED_MODELS
 ```
 
-`LLM_ALLOWED_MODELS` is the comma-separated environment variable used to build
-`ALLOWED_MODELS`; the configured default `LLM_MODEL` is always added.
+`TUTOR_LLM_ALLOWED_MODELS` is the comma-separated environment variable used to build
+`ALLOWED_MODELS`; the configured default `TUTOR_LLM_MODEL` is always added.
 
 Current limits include:
 
@@ -427,8 +427,8 @@ Runtime controls and defaults (full reference: `code/config/README.md`):
 
 | Environment control | Default / constraint |
 |---|---|
-| `LLM_TEMPERATURE`, `LLM_MAX_TOKENS` | `0.2`, `400`; finite `0..2`, integer `1..32768` |
-| `LLM_TIMEOUT`, `LLM_RETRY_DELAY` | `180`, `2`; positive integer seconds, finite nonnegative backoff |
+| `TUTOR_LLM_TEMPERATURE`, `TUTOR_LLM_MAX_TOKENS` | `0.2`, `400`; finite `0..2`, integer `1..32768` |
+| `TUTOR_LLM_TIMEOUT`, `TUTOR_LLM_RETRY_DELAY` | `180`, `2`; positive integer seconds, finite nonnegative backoff |
 | `TUTOR_START_LEVEL`, `TUTOR_START_MODE` | `1`, `fixed`; level in range, `fixed\|individual` |
 | `TUTOR_DIAGNOSIS_MODE` | `provided`; `provided\|model\|none` |
 | `TUTOR_POLICY_MODE`, `TUTOR_RESPONSE_FORMAT` | `tutor`, `text`; `tutor\|general`, `text\|structured` |
@@ -439,8 +439,10 @@ Runtime controls and defaults (full reference: `code/config/README.md`):
 | `TUTOR_ADAPTIVE_STEP`, `TUTOR_ADAPTIVE_MAX_LEVEL` | `1`, active maximum; positive integer step, ceiling within range |
 | `TUTOR_ADAPTIVE_CONFUSION_PHRASES` | `ich verstehe nicht,keine ahnung,ich weiss nicht,no idea`; comma/semicolon list |
 | `HINT_LEVELS_PATH`, `TUTOR_HINT_POLICY_JSON` | `config/hint_levels.json`, empty; relative file paths use `BASE_DIR`, JSON overrides existing levels |
-| `EVALUATION_API_ENABLED`, `EVALUATION_API_TOKEN` | False, empty; enabling without a nonempty server token fails startup |
-| `EVALUATION_JUDGE_MODEL` | Empty; must be explicitly configured and allowed before judge use |
+| `EVALUATION_API_ENABLED` | False; enabling without an evaluation credential fails startup |
+| `EVALUATION_JUDGE_LLM` | Empty; must be explicitly configured and allowed before judge use |
+| `EVALUATION_LLM_BASE_URL`, `EVALUATION_LLM_API_KEY` | Empty; optional separate evaluation API for cost distribution, empty = tutor endpoint/key; `EVALUATION_LLM_API_KEY` (else `TUTOR_LLM_API_KEY`) is also the protected evaluation auth secret; the snapshot exposes only a `judge_base_url_configured` flag, never the URL |
+| `EVALUATION_LLM_API_MODE` | Empty = `TUTOR_LLM_API_MODE`; own judge protocol (`saia`/`litellm`/`openai`, `ollama`, `anthropic`/`anthropic_messages`), e.g. native Anthropic Messages API judge (`/v1/messages`, no temperature parameter) beside an SAIA tutor |
 | `EVALUATION_JUDGE_TEMPERATURE`, `EVALUATION_JUDGE_MAX_TOKENS` | `0.0`, `1200`; finite `0..2`, integer `1..32768` |
 
 Boolean/mode/numeric controls and unknown context names fail fast. Environment
@@ -497,13 +499,24 @@ success; user questions may already be stored on failure. Baseline never advance
 
 `GET /api/evaluation/config`, `POST /api/evaluation/judge` and
 `POST /api/evaluation/manual-judge` are disabled by default (404). Enabled
-routes require `X-Evaluation-Token`, checked against server
-`EVALUATION_API_TOKEN`; missing/wrong credentials give 401. Client
-environment is `TUTOR_EVALUATION_TOKEN`, not a provider API key. The same guard
+routes require `X-Evaluation-Token`, checked against the server
+evaluation credential (`EVALUATION_LLM_API_KEY`, otherwise `TUTOR_LLM_API_KEY`
+as the same fallback the judge uses); missing/wrong credentials give 401. The
+client reads the same credential chain; notebooks load it from `code/.env`.
+Reusing the provider key as the auth secret is acceptable for the local
+prototype, not for networked deployments. The same guard
 protects JSON follow-up simulation fields (`simulation_elapsed_seconds` finite
 `0..86400`, optional `confusion_signal`). Ordinary tutor/debug routes remain
 unauthenticated; evaluation auth is not complete production access control.
 The config route also reports `manual_judge_rule_id`.
+
+The optional judge calls its LLM through `EVALUATION_LLM_BASE_URL`/
+`EVALUATION_LLM_API_KEY` when configured (empty = the configured tutor
+endpoint/key) and with its own protocol mode `EVALUATION_LLM_API_MODE`
+(empty = `TUTOR_LLM_API_MODE`; e.g. native `anthropic` Messages API beside
+an SAIA tutor); the model allowlist remains a joint control. The snapshot
+exposes only the boolean `judge_base_url_configured` and the effective
+`judge_api_mode`, never the URL or key.
 
 The optional judge uses `judge-rubric-1.0-v2`, bounded strict requests/results,
 explicit allowlisted alias and separate judge generation parameters. Inputs
@@ -518,12 +531,18 @@ alias different from every saved generator alias; alias difference is not proof
 of independent weights. Keep human and judge ratings/artifacts separate.
 
 `POST /api/evaluation/manual-judge` is a separate, clearly labeled manual-scale
-rubric (`manual-judge-1.0`) for the manual review workbook: same auth and
-judge-model gating, but the output is exactly `{"bewertung": 0..5,
-"begruendung": string}` per the manual round convention (anchors documented in
-`docs/eval/auswertung_erstantworten_AZ.md`). It is a calibration artifact:
-never a rubric-1.0 rating, never pooled with human 0-5 values, never imported
-into `ratings.jsonl` or research reports.
+rubric (`manual-judge-1.1`; the 1.0 logs cover the intermediate 2026-12-08
+morning rubric, the current text is the explicit rule scale) for the manual
+review workbook: same auth and judge-model gating, but the output is exactly
+`{"bewertung": 0..5, "begruendung": string}` per the manual round convention
+(anchors documented in `docs/eval/auswertung_erstantworten_AZ.md`). The route
+itself still cannot know the saved generator alias; the client
+(`evaluation/manual_judge.py`) enforces a judge alias different from the sheet's
+saved "Tutor LLM" alias (E2), fail-fast before dispatch and again on the
+observed response alias (`alias_conflict` log record, no rating written).
+Alias difference is not proof of independent weights. It is a calibration
+artifact: never a rubric-1.0 rating, never pooled with human 0-5 values, never
+imported into `ratings.jsonl` or research reports.
 
 ---
 
@@ -901,7 +920,8 @@ app/llm/
 ├── _http.py      # gemeinsames requests-POST mit Fehlerzuordnung
 ├── saia.py       # OpenAI-kompatibler Client für GWDG SAIA
 ├── ollama.py     # nativer Ollama-Client (/api/chat) als Dev-Fallback
-└── factory.py    # Backend-Wahl nach LLM_API_MODE
+├── anthropic.py  # nativer Anthropic-Client (Messages API, /v1/messages)
+└── factory.py    # Backend-Wahl nach TUTOR_LLM_API_MODE
 ```
 
 Fehlhierarchie:
@@ -927,15 +947,46 @@ class LLMClient:
         model: Optional[str] = None,
         temperature: float = 0.2,
         max_tokens: int = 400,
-        json_output: bool = False
+        json_output: bool = False,
+        json_schema: Optional[dict] = None
     ) -> str:
         raise NotImplementedError
 ```
 
+`json_schema` implies JSON mode. SAIA sends it as `response_format`
+`{"type": "json_schema", "json_schema": {name, strict: true, schema}}`
+(Anthropic's OpenAI-compatible endpoint accepts only that shape and only
+schemas within its structured-outputs subset: no `minimum`/`maximum`/
+`minLength`/`maxLength`/`maxItems`, `additionalProperties: false` on every
+object, nullables as type arrays or enums containing null). The judge routes
+pass strict-compatible hand-written output schemas (`JUDGE_OUTPUT_SCHEMA`,
+`MANUAL_JUDGE_OUTPUT_SCHEMA` in `app/evaluation_api.py`) that must stay in
+sync with their Pydantic models; provider enforcement does not replace the
+strict Pydantic validation. Ollama ignores the schema and only switches to
+`format="json"`.
+
 Tutor/start orchestration passes configured temperature/token limits explicitly;
-judge uses separate parameters. SAIA may retry once without its thinking extension
-on `LLMConnectionError` when the field was present. Native Ollama sends
-`think=not LLM_DISABLE_THINKING`, plus `format="json"` only for `json_output=True`.
+judge uses separate parameters. `create_llm_client(mode, base_url, api_key)`
+accepts optional endpoint overrides; the judge passes
+`EVALUATION_LLM_BASE_URL`/`EVALUATION_LLM_API_KEY` (empty = tutor endpoint/key)
+and the mode `EVALUATION_LLM_API_MODE` (empty = `TUTOR_LLM_API_MODE`) so
+evaluation calls can be distributed to a separate API and protocol — e.g. a
+native Anthropic Messages client (`app/llm/anthropic.py`, mode `anthropic`)
+posting to `/v1/messages` with `x-api-key`/`anthropic-version`, the system
+prompt as the top-level `system` parameter, no `temperature` parameter (the
+requested value stays metadata; the effective behavior is the provider
+default), and JSON schemas as `output_config.format`; the shared
+`TUTOR_LLM_API_MODE` backend and the model
+allowlist remain joint controls. SAIA may retry once without its thinking extension
+on `LLMConnectionError` when the field was present; if the provider error names
+`response_format` (e.g. Anthropic's OpenAI-compatible endpoint accepts only
+`json_schema`) or `temperature` (e.g. Anthropic rejects it as deprecated for
+some models), that same single retry also omits those named optional fields
+(the generation then uses the provider default); the Anthropic client
+likewise retries once without a provider-rejected `output_config`. In JSON
+mode the client removes exactly one wrapping markdown code fence; callers still
+validate the JSON strictly. Native Ollama sends
+`think=not TUTOR_LLM_DISABLE_THINKING`, plus `format="json"` only for `json_output=True`.
 Neither JSON mode nor thinking flags prove semantic correctness/effective provider
 internals. External behavior must be mocked in offline tests.
 
@@ -969,8 +1020,8 @@ chats on the server, so use an isolated Tutor instance with its own database.
 | `report.py` | Neutral human review CSV, validated rating import, condition/phase/turn-aware reports and `compare_runs` |
 | `task_cases.py` | Offline case derivation from explicit authored task examples, never STACK/PRT evidence |
 | `real_cases.py` | Offline import of real authorized exam attempts (response_origin `real_attempt`, actual STACK scores, reference stays `pending`; hypotheses live only in `evaluation_only`/display artifacts, never in tutor payloads) |
-| `manual_export.py` | Offline XLSX review-workbook generator in the AZ layout, observed context/system prompt copied from a template workbook, CAS notation from the export |
-| `manual_judge.py` | Manual-scale (0-5 + reason) LLM rating of the review workbook through the protected `manual-judge` route; offline plan/headers only, live gated by `--execute-live` and the client token |
+| `manual_export.py` | Offline XLSX review-workbook generator in the AZ layout, observed context/system prompt copied from a template workbook, CAS notation from the export; level-row headers B "Hilfestufen Promt", C "LLM Tutor Antwort", D "Token (geschätzt)", E/F ratings; adds per-sheet model-identity headers E1/E2 (tutor `TUTOR_LLM_MODEL`), the system-prompt title D1 "Tutor LLM Systempromt" plus the uniform titles F1 "Judge LLM", G1 "Judge LLM Systempromt", H1 "Judge LLM Userpromt"; the judge alias (F2) is deliberately NOT written at build time — it belongs per sheet to the judge run; legacy titles ("Evaluations LLM", "Evaluations Systempromt", "Judge Systempromt", "Judge Userpromt") are renamed on the next run |
+| `manual_judge.py` | Manual-scale (0-5 + reason) LLM rating of the review workbook through the protected `manual-judge` route; offline plan/headers only, live gated by `--execute-live` and the client token; requires `manual-judge-1.1` from the server and enforces a judge alias different from the sheet's saved "Tutor LLM" alias (E2; fail-fast preflight and `alias_conflict` log record on the observed response alias); ensures the tutor/titles headers idempotently (tutor alias live from the protected configuration), writes the judge alias (F2 "Judge LLM") PER SHEET from the observed response — never for all sheets at once, because one workbook may contain several judge models; writes the judge system prompt to G2 ("Judge LLM Systempromt") and the user part of the judge prompt to H2 ("Judge LLM Userpromt", first rated row of the sheet, filled H2 stays) and records `server_detail` for HTTP error responses; the former per-row prompt column I ("LLM Promt") is no longer written and is removed from legacy workbooks on the next run; rating headers G6/H6 are "Judge LLM Bewertung"/"Judge LLM Begründung" (legacy "LLM Bewertung"/"LLM Begründung" renamed on the next run) |
 | `judge.py` | Offline judge preparation, independent live gate, separate model ratings/reports and optional human disagreements |
 | `__main__.py` | CLI: `cases-from-tasks`, `cases-from-export`, `manual-export`, `manual-judge`, `validate`, `plan`, `run`, `check`, `review-export`, `review-import`, `report`; no judge subcommands |
 
@@ -1391,9 +1442,11 @@ log keys
 commit .env files
 ```
 
-The same restrictions apply to server/client evaluation tokens. Keep
-`EVALUATION_API_TOKEN` on the server and `TUTOR_EVALUATION_TOKEN` in the client
-environment; never put either in URLs, notebooks, prompts or run snapshots.
+The same restrictions apply to the shared evaluation credential. The
+evaluation auth secret is `EVALUATION_LLM_API_KEY` (otherwise
+`TUTOR_LLM_API_KEY`), used by both server and client; it is a provider key,
+so never put it in URLs, notebooks, prompts or run snapshots, and provide a
+dedicated secret before any networked deployment.
 Judge processing can expose references and observed prompts beyond the hint;
 authorize it separately and review retention/recipients, not just generator access.
 
@@ -1561,11 +1614,48 @@ testing the full notebook workflow. These tests must remain entirely offline:
 `notebooks/manuelle_runde.ipynb` is the interactive manual-round helper: it
 reads the AZ-layout workbook, submits answers per selected hint level through
 `POST /api/tutor/start` with the sheet's own context flags, and writes the
-tutor answer into the level row. It never touches the rating/reason columns,
-never overwrites filled answer cells without an explicit flag, makes a backup
-before the first write, and logs live calls in `tutor_log.csv`. Demo mode is
-the committed default and performs no network or file writes; tests exercise
-the roundtrip with a mocked transport and temporary workbook copies.
+tutor answer into the level row plus the level-specific part of the observed
+system prompt (from the response's `prompt_messages`, split at the
+AKTUELLE-HILFESTUFE marker plus level-dependent rules) into column B
+("Hilfestufen Promt") and the level-independent base prompt into D2
+("Tutor LLM Systempromt", legacy "LLM Systempromt" renamed on the next
+write); the used generator alias goes into E2 under the
+"Tutor LLM" block and a rough client-side token estimate (about 4 characters
+per token, no server token usage) into column D ("Token (geschätzt)"); the
+optional provider-transfer step fetches the request logs from the provider
+management API (`GET {PROVIDER_MANAGEMENT_API_URL}/manage/logs` with Bearer
+`PROVIDER_MANAGEMENT_API_TOKEN`, read from the environment or `code/.env`,
+never displayed/logged/placed in URLs; paginated, look-back `PROVIDER_LOG_RANGE`
+capped at 24 h) instead of the former dashboard export file, and writes
+measured per-request values as `tokens (€cost)` into column D — only in rows
+that currently hold a tutor answer in column C (a `written` log entry can be
+older than the current workbook state, e.g. after restoring a backup; rows
+without an answer stay untouched and are reported as `skipped_no_answer`),
+renaming the header to "Token (gemessen)" only for sheets that actually
+received measured values. The API reports each attempt's token count directly
+(per request), so the former cumulative-interpretation heuristic is gone; only
+status-200 attempts are matched against the tutor log (±2 s, nearest, at most
+one attempt per log row) with a model match against `model_returned` —
+attempt/model pairs with a different model (e.g. other traffic on the same
+key) are reported as unassigned model mismatches and never transferred;
+only rows with outcome `written` are transferred;
+failed attempts and other traffic on the key stay unmatched in the report CSV
+next to `tutor_log.csv`. Demo mode performs no fetch and no file write; fetch
+and transfer require the explicit live gate.
+Ratings live in E ("Bewertung (0-5)") and F ("Grund"); the manual-scale judge
+columns are G/H ("Judge LLM Bewertung"/"Judge LLM Begründung") plus the judge
+alias in F2 ("Judge LLM", per sheet from the observed response), the judge
+system prompt in G2 ("Judge LLM Systempromt") and the judge user part in
+H2 ("Judge LLM Userpromt", first rated row of the sheet); the former complete
+prompt column I ("LLM Promt") is no longer written and is removed from legacy
+workbooks on the next run.
+It never
+touches the rating/reason
+columns, never overwrites filled answer cells without an explicit flag, makes
+a backup before the first write, and logs live calls in `tutor_log.csv`.
+Demo mode is the committed default and performs no network or file writes;
+tests exercise the roundtrip with a mocked transport and temporary workbook
+copies.
 
 `test_evaluation_notebook.py` executes trusted repository code cells and uses
 temporary run directories. Optional notebook/SymPy dependencies can produce
@@ -1845,7 +1935,7 @@ Avoid persisting personal student data for reproducibility.
 5. STACK `/render`, `/validate`, and `/grade` integration is not yet implemented
 6. Output-level solution-disclosure detection is incomplete
 7. SQLite is sufficient for the prototype but not intended for high-concurrency production deployment
-8. `chat_template_kwargs.enable_thinking` is a vLLM-specific extension. Observed on 2026-09-21: the SAIA gateway returned HTTP 500 with an empty body for requests containing this field, plus sporadic 500s without it. The client retries once without the field (`LLM_RETRY_DELAY`) and logs the cause server-side. If errors persist, check the SAIA dashboard, switch `LLM_MODEL`, or set `LLM_DISABLE_THINKING=0` to omit the field. Reasoning may consume tokens or leave empty `content`; effective thinking mode remains unknown.
+8. `chat_template_kwargs.enable_thinking` is a vLLM-specific extension. Observed on 2026-09-21: the SAIA gateway returned HTTP 500 with an empty body for requests containing this field, plus sporadic 500s without it. The client retries once without the field (`TUTOR_LLM_RETRY_DELAY`) and logs the cause server-side. If errors persist, check the SAIA dashboard, switch `TUTOR_LLM_MODEL`, or set `TUTOR_LLM_DISABLE_THINKING=0` to omit the field. Reasoning may consume tokens or leave empty `content`; effective thinking mode remains unknown.
 9. The 15 task-derived cases and older 12 fixtures remain pending hypotheses; no verified external-grading corpus is supplied, but authorized controlled empirical comparisons do not require PRTs
 10. Existing-chat JSON identity compares declared Pydantic context, but UUID access is unauthenticated and concurrent generation/store calls have no session lock or idempotency protocol
 11. Full Moodle/STACK deployment validation remains outstanding; local snippet tests use test doubles only
@@ -1853,6 +1943,8 @@ Avoid persisting personal student data for reproducibility.
 13. The older `auswertung.ipynb` has not been synchronized with the testbench's path handling and model-aware reporting; prefer `MODE='analyze'` in the testbench or CLI reports
 14. Monotonic elapsed time is unknown after restart or worker change; no active-work tracker or validated learner-state inference exists
 15. An optional judge is an uncertain model rating, not calibrated human expertise or symbolic verification; distinct aliases do not prove independent weights
+16. The manual-judge rubric's fixed level cap ("Endloesung oder vollstaendiger Rechenweg auf Stufe 0-3 fuehrt zu maximal 1") was misapplied to level-4 hints by a same-model qwen3.8-27b judge pass (8 of 31 level-4 rows rated 1 on 2026-12-07, two with a Begruendung that concluded 4/5 but emitted 1); a distinct glm-5.3-flash judge pass showed no such pattern. The manual-judge route does not enforce judge-alias difference from the saved generator alias (unlike the rubric-1.0 tooling); see `docs/diagnose_judge_rubrik_und_provider_abgleich_2026-12-07.md`. On 2026-12-08 the rubric was sharpened into an explicit rule scale (rules correspond to the scale points 0-5; the rating is the level of the lowest applicable rule, so each rule not fully fulfilled costs at least one point) and the level cap now states explicitly that a complete derivation incl. final answer is level-appropriate on level 4; since the same day the manual-judge client enforces a judge alias different from the sheet's saved generator alias (E2; fail-fast before dispatch and an `alias_conflict` log record with no written rating on the observed response alias — the route itself still cannot know the generator alias), and the rubric id is now `manual-judge-1.1` (the `manual-judge-1.0` logs cover the intermediate 2026-12-08 morning rubric; do not mix the two rating generations). Workbook titles were renamed ("Evaluations LLM" -> "Judge LLM", "Evaluations Systempromt" -> "Judge Systempromt") and the judge alias is now written per sheet only; findings, the anchor-to-rule derivation probe against the AZ human table and open points are documented in `docs/diagnose_manual_judge_regeln_provider_api_2026-12-08.md`. On 2026-12-08 the workbook headers were further disambiguated ("LLM Systempromt" -> "Tutor LLM Systempromt", "LLM Bewertung"/"LLM Begründung" -> "Judge LLM Bewertung"/"Judge LLM Begründung", "Judge Systempromt"/"Judge Userpromt" -> "Judge LLM Systempromt"/"Judge LLM Userpromt"); the former complete-prompt column I ("LLM Promt") is no longer written and is removed from legacy workbooks, and the provider transfer writes measured tokens only into rows that actually hold a tutor answer in column C (27 stale values without answers were cleared from `real_klausur_erstantworten.xlsx`); findings, evidence and open points are documented in `docs/diagnose_provider_abgleich_und_evaluation_endpoint_2026-12-08.md`
+17. On 2026-12-08 the separate evaluation tokens were removed: the protected evaluation routes authenticate with `EVALUATION_LLM_API_KEY` (otherwise `TUTOR_LLM_API_KEY`, the same fallback the judge uses); reusing the provider key as the auth secret is acceptable only for the local prototype. The same session fixed the Anthropic OpenAI-compatibility path: `response_format` must be `json_schema` with `strict: true` (json_object yields HTTP 400), so `LLMClient.chat` now takes `json_schema` and the judge routes send strict-compatible output schemas; a named `response_format` rejection still degrades to the single fallback retry (prompt JSON + fence stripping + strict Pydantic validation). The committed testbench carried live-work values (MODE='live', EXECUTE_LIVE=True, JUDGE_RUN_ID='judge-live-002') and outputs, breaking 19 offline notebook tests at HEAD; demo defaults and output-free notebooks were restored. Live schema acceptance against Anthropic and SAIA json_schema support remain unverified; on 2026-12-08 Anthropic additionally rejected the judge request's `temperature` for the selected model ("`temperature` is deprecated for this model", HTTP 400), so that same single fallback retry now also omits provider-named optional fields such as `temperature` (the generation then uses the provider default). The same session added a native Anthropic Messages client (`app/llm/anthropic.py`, mode `anthropic`, judge protocol override `EVALUATION_LLM_API_MODE`, empty = `TUTOR_LLM_API_MODE`): `POST /v1/messages` with `x-api-key`/`anthropic-version`, top-level `system`, no temperature parameter and `output_config.format` for schemas — a judge call against Anthropic then costs one request instead of the shim's 400 + retry + retry delay. Findings, cost implications and open points are documented in `docs/diagnose_evaluation_credential_und_anthropic_json_schema_2026-12-08.md`
 
 ---
 
@@ -1985,10 +2077,10 @@ ollama pull qwen3:8b
 Example local configuration:
 
 ```cmd
-set LLM_API_MODE=ollama
-set LLM_BASE_URL=http://127.0.0.1:11434
-set LLM_MODEL=qwen3:8b
-set LLM_ALLOWED_MODELS=qwen3:8b
+set TUTOR_LLM_API_MODE=ollama
+set TUTOR_LLM_BASE_URL=http://127.0.0.1:11434
+set TUTOR_LLM_MODEL=qwen3:8b
+set TUTOR_LLM_ALLOWED_MODELS=qwen3:8b
 python -m uvicorn app.main:app --reload --port 8000
 ```
 

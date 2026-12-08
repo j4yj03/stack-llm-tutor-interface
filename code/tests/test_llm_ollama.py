@@ -13,7 +13,7 @@ MESSAGES = [
 ]
 
 OLLAMA_URL = (
-    config.LLM_BASE_URL.rstrip("/")
+    config.TUTOR_LLM_BASE_URL.rstrip("/")
     + "/api/chat"
 )
 
@@ -125,9 +125,17 @@ def test_ollama_empty_content(monkeypatch):
 def test_ollama_honors_json_output_and_thinking_configuration(monkeypatch):
     session = FakeSession(FakeResponse(json_data={"message": {"content": '{"hint":"Test"}'}}))
     monkeypatch.setattr(http_module, "SESSION", session)
-    monkeypatch.setattr(config, "LLM_DISABLE_THINKING", False)
+    monkeypatch.setattr(config, "TUTOR_LLM_DISABLE_THINKING", False)
     OllamaNativeClient().chat(MESSAGES, json_output=True)
     assert session.calls[0]["json"]["think"] is True
+    assert session.calls[0]["json"]["format"] == "json"
+
+
+def test_ollama_json_schema_implies_json_format(monkeypatch):
+    session = FakeSession(FakeResponse(json_data={"message": {"content": '{"hint":"Test"}'}}))
+    monkeypatch.setattr(http_module, "SESSION", session)
+    schema = {"type": "object", "properties": {}, "additionalProperties": False}
+    OllamaNativeClient().chat(MESSAGES, json_schema=schema)
     assert session.calls[0]["json"]["format"] == "json"
 
 

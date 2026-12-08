@@ -5,10 +5,10 @@ from app.ollama_client import call_ollama_chat
 
 
 requires_api_key = pytest.mark.skipif(
-    config.LLM_API_MODE not in ("ollama",)
-    and not config.LLM_API_KEY,
+    config.TUTOR_LLM_API_MODE not in ("ollama",)
+    and not config.TUTOR_LLM_API_KEY,
     reason=(
-        "Kein API-Key gesetzt (LLM_API_KEY) - "
+        "Kein API-Key gesetzt (TUTOR_LLM_API_KEY) - "
         "Integrationstest übersprungen"
     )
 )
@@ -36,7 +36,7 @@ def test_llm_chat_connection():
 
     answer = call_ollama_chat(
         messages=messages,
-        model=config.LLM_MODEL,
+        model=config.TUTOR_LLM_MODEL,
         temperature=0.0,
         max_tokens=150
     )

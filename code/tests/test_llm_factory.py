@@ -2,6 +2,7 @@ import pytest
 
 import app.config as config
 from app.llm import (
+    AnthropicMessagesClient,
     LLMError,
     OllamaNativeClient,
     SAIClient,
@@ -55,12 +56,25 @@ def test_factory_litellm_alias_maps_to_saia():
     assert isinstance(client, SAIClient)
 
 
+def test_factory_selects_anthropic_messages_client():
+    client = create_llm_client("anthropic")
+
+    assert isinstance(client, AnthropicMessagesClient)
+
+
+def test_factory_anthropic_alias_variants():
+    assert isinstance(
+        create_llm_client("Anthropic_Messages"),
+        AnthropicMessagesClient
+    )
+
+
 def test_factory_uses_configured_mode(
     monkeypatch
 ):
     monkeypatch.setattr(
         config,
-        "LLM_API_MODE",
+        "TUTOR_LLM_API_MODE",
         "ollama"
     )
 
@@ -73,6 +87,36 @@ def test_factory_uses_configured_mode(
 def test_factory_rejects_unknown_mode():
     with pytest.raises(LLMError):
         create_llm_client("huggingface")
+
+
+def test_factory_passes_endpoint_overrides(monkeypatch):
+    """Basis-URL/Key-Overrides erreichen den Client (Evaluation-Endpoint)."""
+    client = create_llm_client(
+        "saia",
+        base_url="https://evaluation.example/v1/",
+        api_key="evaluation-key",
+    )
+    assert isinstance(client, SAIClient)
+    assert client.base_url == "https://evaluation.example/v1"
+    assert client.api_key == "evaluation-key"
+
+    ollama = create_llm_client("ollama", base_url="http://127.0.0.1:11500")
+    assert isinstance(ollama, OllamaNativeClient)
+    assert ollama.base_url == "http://127.0.0.1:11500"
+
+    anthropic = create_llm_client(
+        "anthropic",
+        base_url="https://api.anthropic.com",
+        api_key="anthropic-key",
+    )
+    assert isinstance(anthropic, AnthropicMessagesClient)
+    assert anthropic.messages_url == "https://api.anthropic.com/v1/messages"
+    assert anthropic.api_key == "anthropic-key"
+
+    # Ohne Override gelten die konfigurierten Tutor-Werte.
+    default = create_llm_client("saia")
+    assert default.base_url == config.TUTOR_LLM_BASE_URL.rstrip("/")
+    assert default.api_key == config.TUTOR_LLM_API_KEY
 
 
 def test_compat_wrapper_delegates(

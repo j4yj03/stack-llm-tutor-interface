@@ -11,7 +11,7 @@ Tutorantwort, Bewertung (0-5) und Grund bleiben leer.
 import json
 import re
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from evaluation.corpus import CorpusError, load_cases
 from evaluation.models import PROFILE_FLAG_NAMES
@@ -22,9 +22,27 @@ DEFAULT_TEMPLATE = (
     REPO_ROOT / "docs" / "eval" / "manuell_erstantworten"
     / "manuell_erstantworten_AZ.xlsx"
 )
-SHEET_HEADERS = ["Aufgabe f(x)", "Studierenden Antwort Moodle", "Kontext", "LLM Systempromt"]
-# Eine Zeile je Hilfestufe: A = Stufe (0..MAX), C = LLM Tutor Antwort, D/E = manuelle Bewertung/Grund.
-QUESTION_ROW_HEADERS = ["Hilfestufe", None, "LLM Tutor Antwort", "Bewertung (0-5)", "Grund"]
+SHEET_HEADERS = [
+    "Aufgabe f(x)", "Studierenden Antwort Moodle", "Kontext", "Tutor LLM Systempromt",
+]
+# Eine Zeile je Hilfestufe: A = Stufe, B = Hilfestufen-Prompt, C = LLM Tutor Antwort,
+# D = Token-Schaetzung, E/F = manuelle Bewertung/Grund.
+QUESTION_ROW_HEADERS = [
+    "Hilfestufe", "Hilfestufen Promt", "LLM Tutor Antwort",
+    "Token (geschätzt)", "Bewertung (0-5)", "Grund",
+]
+# Modellherkunft je Blatt: E1/E2 Tutor-Generator (einheitlich), F1/F2 Judge-Modell
+# (JE BLATT EINZELN, weil eine Mappe mehrere Judge-Modelle enthalten kann).
+TUTOR_LLM_TITLE = "Tutor LLM"
+JUDGE_LLM_TITLE = "Judge LLM"
+JUDGE_PROMPT_TITLE = "Judge LLM Systempromt"
+JUDGE_USERPROMPT_TITLE = "Judge LLM Userpromt"
+# Titel aelterer Mappen; der naechste Lauf benennt sie auf die neuen Titel um.
+LEGACY_JUDGE_LLM_TITLE = "Evaluations LLM"
+LEGACY_JUDGE_PROMPT_TITLE = ("Evaluations Systempromt", "Judge Systempromt")
+LEGACY_JUDGE_USERPROMPT_TITLE = "Judge Userpromt"
+_MODEL_HEADER_ROWS = (1, 2)
+MODEL_COLUMN_WIDTH = 18
 OVERVIEW_HEADERS = [
     "#", "Blatt", "Studierendenantwort", "STACK-Status", "Punkte",
     "Fehlerklasse (Hypothese)", "Kontrolle",
@@ -121,6 +139,111 @@ def _attempt_index(case_id: str) -> int:
     return int(match.group(2))
 
 
+def configured_model_names() -> Tuple[Optional[str], Optional[str]]:
+    """Tutor- und Judge-Modellalias aus der lokalen Konfiguration (keine Secrets)."""
+    try:
+        from app import config
+    except Exception as error:
+        raise CorpusError(
+            "Modellaliase nicht lesbar (Tutor-Konfiguration): " + str(error)
+        ) from error
+    tutor = str(config.TUTOR_LLM_MODEL).strip() or None
+    judge = str(config.EVALUATION_JUDGE_LLM).strip() or None
+    return tutor, judge
+
+
+def _write_header_block(
+    sheet,
+    name: str,
+    column: int,
+    title: str,
+    value: Optional[str],
+    legacy_titles: Tuple[str, ...] = (),
+) -> bool:
+    """Prueft und setzt eine Zelle des Modellherkunftsblocks (Titel Zeile 1, Wert Zeile 2).
+
+    Idempotent: vorhandene identische Werte bleiben stehen. Abweichende Werte
+    werden durch den uebergebenen (autorisativen) Wert ersetzt, sofern ein
+    Titel existiert. Alte Titelschreibweisen (legacy_titles) werden auf den
+    neuen Titel umbenannt; fremde Inhalte oder ein Wert ohne Titel sind ein
+    Fehler (kein stilles Ueberschreiben von Nutzerinhalten).
+    """
+    from openpyxl.styles import Alignment, Font
+
+    wrap = Alignment(wrap_text=True, vertical="top")
+    bold = Font(bold=True)
+    title_cell = sheet.cell(row=1, column=column)
+    value_cell = sheet.cell(row=2, column=column)
+    current_title = title_cell.value
+    current_value = value_cell.value
+    if current_title not in (None, "", title) and current_title not in legacy_titles:
+        raise CorpusError(
+            "Spalte " + str(value_cell.column_letter) + " von " + name
+            + " enthält unerwartete Inhalte: " + repr(current_title)
+        )
+    if current_title in (None, "") and current_value not in (None, ""):
+        raise CorpusError(
+            "Spalte " + str(value_cell.column_letter) + " von " + name
+            + " enthält unerwartete Inhalte: " + repr(current_value)
+        )
+    touched = False
+    if current_title != title:
+        title_cell.value = title
+        title_cell.font = bold
+        title_cell.alignment = wrap
+        touched = True
+    if value and current_value != str(value):
+        value_cell.value = str(value)
+        value_cell.alignment = wrap
+        touched = True
+    return touched
+
+
+def ensure_tutor_llm_headers(workbook, tutor_llm: Optional[str]) -> List[str]:
+    """Ergänzt je Rxx-Blatt E1/E2 ("Tutor LLM") und die einheitlichen Titel
+    F1 ("Judge LLM"), G1 ("Judge LLM Systempromt") und H1 ("Judge LLM Userpromt").
+
+    Der Judge-Alias (F2) wird hier bewusst NICHT gesetzt: er gehört je Blatt
+    einzeln in den Judge-Lauf (`ensure_judge_llm_header`), weil eine Mappe
+    mehrere Judge-Modelle enthalten kann. Mappen mit den alten Titeln
+    "Evaluations LLM", "Evaluations Systempromt" oder "Judge Systempromt"/
+    "Judge Userpromt" werden beim nächsten Lauf auf die neuen Titel umbenannt.
+    Idempotent; fremde Inhalte sind ein Fehler.
+    """
+    changed = []
+    for name in workbook.sheetnames:
+        if not re.fullmatch(r"R\d{2}", name):
+            continue
+        sheet = workbook[name]
+        touched = any((
+            _write_header_block(sheet, name, 5, TUTOR_LLM_TITLE, tutor_llm),
+            _write_header_block(sheet, name, 6, JUDGE_LLM_TITLE, None, (LEGACY_JUDGE_LLM_TITLE,)),
+            _write_header_block(sheet, name, 7, JUDGE_PROMPT_TITLE, None, LEGACY_JUDGE_PROMPT_TITLE),
+            _write_header_block(sheet, name, 8, JUDGE_USERPROMPT_TITLE, None, (LEGACY_JUDGE_USERPROMPT_TITLE,)),
+        ))
+        if touched:
+            sheet.column_dimensions["E"].width = MODEL_COLUMN_WIDTH
+            sheet.column_dimensions["F"].width = MODEL_COLUMN_WIDTH
+            changed.append(name)
+    return changed
+
+
+def ensure_judge_llm_header(workbook, sheet_name: str, judge_llm: Optional[str]) -> bool:
+    """Setzt F2 ("Judge LLM") für GENAU EIN Blatt — niemals alle Blätter gleichzeitig.
+
+    Der Alias stammt aus der beobachteten Judge-Antwort dieses Blatts; eine
+    Mappe kann so mehrere Judge-Modelle nebeneinander tragen. Idempotent;
+    abweichende F2-Werte werden durch den beobachteten Wert aktualisiert,
+    fremde Inhalte in F1/F2 sind ein Fehler, alte Titel werden umbenannt.
+    """
+    if sheet_name not in workbook.sheetnames:
+        raise CorpusError("Blatt nicht gefunden: " + repr(sheet_name))
+    sheet = workbook[sheet_name]
+    return _write_header_block(
+        sheet, sheet_name, 6, JUDGE_LLM_TITLE, judge_llm, (LEGACY_JUDGE_LLM_TITLE,)
+    )
+
+
 def _load_sidecar(sidecar_path: Path) -> dict:
     try:
         sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
@@ -148,6 +271,8 @@ def build_manual_workbook(
     hypotheses_path: Optional[Path] = None,
     sidecar_path: Optional[Path] = None,
     overwrite: bool = False,
+    tutor_llm: Optional[str] = None,
+    judge_llm: Optional[str] = None,
 ) -> Dict:
     """Erzeuge das Bewertungsarbeitsbuch (offline, eine Datei)."""
     try:
@@ -157,6 +282,13 @@ def build_manual_workbook(
         raise CorpusError(
             "openpyxl wird benötigt (requirements-evaluation.txt): " + str(error)
         ) from error
+
+    if tutor_llm is None or judge_llm is None:
+        config_tutor, config_judge = configured_model_names()
+    if tutor_llm is None:
+        tutor_llm = config_tutor
+    if judge_llm is None:
+        judge_llm = config_judge
 
     if not overwrite and output_path.exists():
         raise CorpusError(
@@ -297,7 +429,12 @@ def build_manual_workbook(
         elif index in skipped_by_attempt:
             _build_empty_sheet(skipped_by_attempt[index], index)
 
-    for column, width in (("A", 58), ("B", 58), ("C", 52), ("D", 110)):
+    ensure_tutor_llm_headers(workbook, tutor_llm)
+
+    for column, width in (
+        ("A", 58), ("B", 58), ("C", 52), ("D", 14),
+        ("E", 14), ("F", 60), ("G", 14), ("H", 60),
+    ):
         for sheet in workbook.worksheets:
             if sheet.title == "Übersicht":
                 continue
@@ -324,5 +461,7 @@ def build_manual_workbook(
         ],
         "controls": sorted(controls),
         "skipped_empty": len(skipped),
+        "tutor_llm": tutor_llm,
+        "judge_llm": judge_llm,
         "hypotheses_ref": str(hypotheses_path) if hypotheses_path else None,
     }

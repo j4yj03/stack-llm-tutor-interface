@@ -307,7 +307,11 @@ def test_task_preparation_freezes_selected_tasks_schema_and_all_conditions(task_
     manifest = prepare_run(**task_options, condition_id="task-fixed", expected_config=snapshot,
                            request_budget_units_per_hour=60)
     run_dir = task_options["run_dir"]
-    assert manifest["source_task_hashes"] == task_source_hashes(task_options["tasks_dir"], task_options["task_schema_path"])
+    all_hashes = task_source_hashes(task_options["tasks_dir"], task_options["task_schema_path"])
+    selected_refs = {case.evaluation_only.provenance.instantiated_task_ref.split("#", 1)[0]
+                     for case in load_cases(run_dir / "inputs" / "cases.jsonl")}
+    assert manifest["source_task_hashes"] == {key: all_hashes[key] for key in selected_refs}
+    assert set(all_hashes) - set(manifest["source_task_hashes"])  # unreferenced tasks stay unpinned
     for source, digest in manifest["source_task_hashes"].items():
         assert sha256_file(run_dir / "inputs" / source) == digest
     assert (run_dir / "inputs" / "schemas" / "stack_ai_tutor_task.schema.json").read_bytes() == task_options["task_schema_path"].read_bytes()
@@ -457,7 +461,7 @@ def test_configuration_fetch_and_offline_load_keep_only_public_fields(tmp_path, 
     snapshot = public_snapshot()
     calls = []
     token = "never-recorded-notebook-token"
-    monkeypatch.setenv("TUTOR_EVALUATION_TOKEN", token)
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", token)
 
     def transport(method, url, payload, timeout):
         calls.append((method, url, payload))
@@ -476,7 +480,7 @@ def test_configuration_fetch_uses_transport_header_without_logging_token(monkeyp
 
     snapshot = public_snapshot()
     calls = []
-    monkeypatch.setenv("TUTOR_EVALUATION_TOKEN", "private-test-token")
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", "private-test-token")
 
     class Response:
         status_code = 200
@@ -504,7 +508,7 @@ def test_configuration_errors_never_expose_upstream_text(status, body):
 
 def test_public_judge_metadata_cannot_echo_local_credential(monkeypatch):
     snapshot = public_snapshot()
-    monkeypatch.setenv("TUTOR_EVALUATION_TOKEN", "private-evaluation-credential")
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", "private-evaluation-credential")
     snapshot["judge_model"] = "private-evaluation-credential"
     with pytest.raises(RunnerError, match="Invalid public"):
         fetch_server_configuration("http://tutor.test", mode="live", fetch=True,
@@ -545,7 +549,7 @@ def mocked_tutor(monkeypatch):
     snapshot = public_snapshot()
     sessions = {}
     calls = []
-    monkeypatch.setenv("TUTOR_EVALUATION_TOKEN", "test-only-notebook-credential")
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", "test-only-notebook-credential")
 
     def transport(method, url, payload, timeout):
         calls.append((method, url, copy.deepcopy(payload)))

@@ -12,6 +12,16 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from app import config, evaluation_api
+from app.evaluation_api import (
+    CHOICE_FIELDS,
+    CHOICE_VALUES,
+    JUDGE_OUTPUT_SCHEMA,
+    LIKERT_FIELDS,
+    MANUAL_JUDGE_OUTPUT_SCHEMA,
+    JudgeRatings,
+    Judgement,
+    ManualJudgement,
+)
 from app.hint_policy import HintPolicy
 from app.llm import LLMConnectionError, LLMRateLimitError
 from app.runtime_config import configuration_hash, public_configuration
@@ -77,8 +87,8 @@ def judge_payload(level: int = 1, policy_mode: str = "tutor") -> dict:
 @pytest.fixture
 def api_client(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "EVALUATION_API_ENABLED", True)
-    monkeypatch.setattr(config, "EVALUATION_API_TOKEN", "private-evaluation-token")
-    monkeypatch.setattr(config, "EVALUATION_JUDGE_MODEL", "judge-alias")
+    monkeypatch.setattr(config, "EVALUATION_API_SECRET", "private-evaluation-token")
+    monkeypatch.setattr(config, "EVALUATION_JUDGE_LLM", "judge-alias")
     monkeypatch.setattr(config, "EVALUATION_JUDGE_TEMPERATURE", 0.0)
     monkeypatch.setattr(config, "EVALUATION_JUDGE_MAX_TOKENS", 1200)
     monkeypatch.setattr(config, "ALLOWED_MODELS", {"judge-alias", "other-judge", "generator-alias"})
@@ -96,7 +106,13 @@ def api_client(monkeypatch, tmp_path):
             return self.output
 
     llm = FakeLLM()
-    monkeypatch.setattr(evaluation_api, "create_llm_client", lambda: llm)
+    llm.factory_calls = []
+
+    def fake_factory(*args, **kwargs):
+        llm.factory_calls.append(kwargs)
+        return llm
+
+    monkeypatch.setattr(evaluation_api, "create_llm_client", fake_factory)
     app = FastAPI()
     app.include_router(evaluation_api.router)
 
@@ -121,6 +137,68 @@ def test_direct_judge_request_does_not_treat_missing_prompt_as_visible(api_clien
     payload["observed_context"] = context
     assert client.post("/api/evaluation/judge", json=payload, headers=api_headers()).status_code == 200
     assert "<visible_context>\nnull\n</visible_context>" in calls[0]["messages"][-1]["content"]
+
+
+def test_judge_uses_separate_evaluation_endpoint(api_client, monkeypatch):
+    """EVALUATION_LLM_BASE_URL/API_KEY verteilen die Judge-Kosten auf eine zweite API."""
+    client, llm, _calls = api_client
+    monkeypatch.setattr(config, "EVALUATION_LLM_BASE_URL", "https://evaluation.example/v1")
+    monkeypatch.setattr(config, "EVALUATION_LLM_API_KEY", "evaluation-key")
+    payload = judge_payload()
+    response = client.post("/api/evaluation/judge", json=payload, headers=api_headers())
+    assert response.status_code == 200
+    assert llm.factory_calls[-1] == {
+        "mode": config.TUTOR_LLM_API_MODE,
+        "base_url": "https://evaluation.example/v1",
+        "api_key": "evaluation-key",
+    }
+
+
+def test_judge_uses_separate_evaluation_api_mode(api_client, monkeypatch):
+    """EVALUATION_LLM_API_MODE (leer = TUTOR_LLM_API_MODE) waehlt das
+    Judge-Protokoll, z. B. nativ anthropic neben saia-Tutor."""
+    client, llm, _calls = api_client
+    monkeypatch.setattr(config, "TUTOR_LLM_API_MODE", "saia")
+    monkeypatch.setattr(config, "EVALUATION_LLM_API_MODE", "")
+    assert client.post("/api/evaluation/judge", json=judge_payload(), headers=api_headers()).status_code == 200
+    assert llm.factory_calls[-1]["mode"] == "saia"
+
+    monkeypatch.setattr(config, "EVALUATION_LLM_API_MODE", "anthropic")
+    assert client.post("/api/evaluation/judge", json=judge_payload(), headers=api_headers()).status_code == 200
+    assert llm.factory_calls[-1]["mode"] == "anthropic"
+
+
+def test_config_snapshot_reports_judge_api_mode(api_client, monkeypatch):
+    client, _llm, _calls = api_client
+    monkeypatch.setattr(config, "TUTOR_LLM_API_MODE", "saia")
+    monkeypatch.setattr(config, "EVALUATION_LLM_API_MODE", "")
+    body = client.get("/api/evaluation/config", headers=api_headers()).json()
+    assert body["judge_api_mode"] == "saia"
+
+    monkeypatch.setattr(config, "EVALUATION_LLM_API_MODE", "anthropic")
+    body = client.get("/api/evaluation/config", headers=api_headers()).json()
+    assert body["judge_api_mode"] == "anthropic"
+
+
+def test_judge_falls_back_to_tutor_endpoint_without_overrides(api_client):
+    client, llm, _calls = api_client
+    assert client.post("/api/evaluation/judge", json=judge_payload(), headers=api_headers()).status_code == 200
+    assert llm.factory_calls[-1] == {
+        "mode": config.TUTOR_LLM_API_MODE,
+        "base_url": None,
+        "api_key": None,
+    }
+
+
+def test_config_snapshot_reports_judge_endpoint_flag_without_url(api_client, monkeypatch):
+    client, _llm, _calls = api_client
+    monkeypatch.setattr(config, "EVALUATION_LLM_BASE_URL", "https://evaluation.example/v1")
+    body = client.get("/api/evaluation/config", headers=api_headers()).json()
+    assert body["judge_base_url_configured"] is True
+    assert "https://evaluation.example/v1" not in json.dumps(body)
+    monkeypatch.setattr(config, "EVALUATION_LLM_BASE_URL", "")
+    body = client.get("/api/evaluation/config", headers=api_headers()).json()
+    assert body["judge_base_url_configured"] is False
 
 
 def test_server_rubric_consistency_and_no_evaluation_imports():
@@ -171,7 +249,7 @@ def test_auth_uses_constant_time_comparison_and_fails_closed_for_empty_secret(ap
     response = client.get("/simulation-access", headers=api_headers())
     assert response.status_code == 200
     assert observed == [(b"private-evaluation-token", b"private-evaluation-token")]
-    monkeypatch.setattr(config, "EVALUATION_API_TOKEN", "")
+    monkeypatch.setattr(config, "EVALUATION_API_SECRET", "")
     assert client.get("/simulation-access").status_code == 401
 
 
@@ -187,7 +265,7 @@ def test_protected_config_uses_active_policy_and_ascii_configuration_hash(api_cl
     assert judge._checked_configuration(body)["config_sha256"] == body["config_sha256"]
     assert body["rule_id"] == evaluation_api.JUDGE_RULE_ID
     assert "private-evaluation-token" not in response.text
-    assert config.LLM_API_KEY not in response.text if config.LLM_API_KEY else True
+    assert config.TUTOR_LLM_API_KEY not in response.text if config.TUTOR_LLM_API_KEY else True
     assert calls == []
 
 
@@ -249,6 +327,7 @@ def test_judge_calls_configured_alias_json_mode_and_returns_observed_prompt_iden
     assert calls[0]["json_output"] is True
     assert calls[0]["temperature"] == 0.0
     assert calls[0]["max_tokens"] == 1200
+    assert calls[0]["json_schema"] == JUDGE_OUTPUT_SCHEMA
     assert body["judgement"] == judgement_value()
     assert body["raw_response"] == llm.output
     for field in ("review_id", "target_attempt_id", "hint_sha256", "hint_level", "policy_mode", "stage"):
@@ -396,10 +475,10 @@ def test_optional_judge_selection_requires_configured_model_and_allowlist(api_cl
     calls.clear()
     payload["judge_model"] = "arbitrary-model"
     assert client.post("/api/evaluation/judge", json=payload, headers=api_headers()).status_code == 400
-    monkeypatch.setattr(config, "EVALUATION_JUDGE_MODEL", "")
+    monkeypatch.setattr(config, "EVALUATION_JUDGE_LLM", "")
     payload["judge_model"] = "other-judge"
     assert client.post("/api/evaluation/judge", json=payload, headers=api_headers()).status_code == 400
-    monkeypatch.setattr(config, "EVALUATION_JUDGE_MODEL", "unallowed-configured-model")
+    monkeypatch.setattr(config, "EVALUATION_JUDGE_LLM", "unallowed-configured-model")
     assert client.post("/api/evaluation/judge", json=payload, headers=api_headers()).status_code == 400
     assert calls == []
 
@@ -578,7 +657,7 @@ def fake_judge_transport(run_dir: Path, judge_run_id: str = "judge-001", *, stat
 
 
 def test_preparation_is_offline_freezes_common_references_and_uses_neutral_ids(source_run, monkeypatch):
-    monkeypatch.setenv("TUTOR_EVALUATION_TOKEN", "must-not-be-persisted")
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", "must-not-be-persisted")
     def no_network(*_args, **_kwargs):
         pytest.fail("Offline preparation invoked networking.")
     monkeypatch.setattr(judge, "_request_transport", no_network)
@@ -915,7 +994,7 @@ def test_injected_budget_is_used_and_serial_default_paces_failed_attempts(source
 def test_default_transport_token_memory_tls_no_redirect_and_safe_timeout(monkeypatch):
     import requests
 
-    monkeypatch.setenv("TUTOR_EVALUATION_TOKEN", "memory-only-token")
+    monkeypatch.setenv("EVALUATION_LLM_API_KEY", "memory-only-token")
     observed = []
     class Response:
         status_code = 200
@@ -1058,3 +1137,80 @@ def test_saved_client_roundtrip_with_standalone_router_and_mock_llm(source_run, 
         assert sum("Which part of my initial answer needs checking?" in prompt for prompt in prompts) == 2
     result = judge.summarize_judgements(source_run, "judge-001")
     assert result["coverage"]["successful_judgements"] == expected
+
+
+_FORBIDDEN_SCHEMA_KEYWORDS = {
+    "minimum", "maximum", "multipleOf", "minLength", "maxLength",
+    "maxItems", "exclusiveMinimum", "exclusiveMaximum", "oneOf", "not",
+}
+
+
+def _collect_schema_violations(node, path="$", found=None):
+    found = [] if found is None else found
+    if not isinstance(node, dict):
+        return found
+    for keyword in _FORBIDDEN_SCHEMA_KEYWORDS:
+        if keyword in node:
+            found.append((path, keyword))
+    if (node.get("type") == "object" or "properties" in node) and node.get("additionalProperties") is not False:
+        found.append((path, "additionalProperties"))
+    if "anyOf" in node and ({"type", "properties"} & set(node)):
+        found.append((path, "anyOf-mixed"))
+    if isinstance(node.get("minItems"), int) and node["minItems"] > 1:
+        found.append((path, "minItems"))
+    for key, value in node.items():
+        if key == "$defs":
+            for name, sub in value.items():
+                _collect_schema_violations(sub, f"{path}.{name}", found)
+        elif isinstance(value, dict):
+            _collect_schema_violations(value, f"{path}.{key}", found)
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                if isinstance(item, dict):
+                    _collect_schema_violations(item, f"{path}.{key}[{index}]", found)
+    return found
+
+
+def test_judge_output_schemas_stay_in_sync_with_models():
+    schema = JUDGE_OUTPUT_SCHEMA
+    assert set(schema["properties"]) == set(Judgement.model_fields)
+    assert schema["required"] == list(Judgement.model_fields)
+    ratings = schema["properties"]["ratings"]
+    assert set(ratings["properties"]) == set(JudgeRatings.model_fields)
+    assert ratings["required"] == list(JudgeRatings.model_fields)
+    for field, spec in ratings["properties"].items():
+        if field in LIKERT_FIELDS:
+            assert spec["type"] == ["integer", "null"]
+        else:
+            assert field in CHOICE_FIELDS
+            assert spec["enum"] == [*CHOICE_VALUES, None]
+    assert schema["properties"]["diagnostic_question_quality"]["type"] == ["integer", "null"]
+    assert schema["properties"]["diagnosis_match"]["enum"] == [*CHOICE_VALUES, None]
+    assert schema["properties"]["justification"]["type"] == "string"
+    assert schema["properties"]["evidence"]["type"] == "array"
+    manual = MANUAL_JUDGE_OUTPUT_SCHEMA
+    assert set(manual["properties"]) == set(ManualJudgement.model_fields)
+    assert manual["required"] == list(ManualJudgement.model_fields)
+    assert manual["title"] == "ManualJudgement"
+
+
+def test_judge_output_schemas_use_only_supported_json_schema_features():
+    for schema in (JUDGE_OUTPUT_SCHEMA, MANUAL_JUDGE_OUTPUT_SCHEMA):
+        assert _collect_schema_violations(schema) == []
+        count = [0]
+
+        def visit(node, counter=count):
+            if isinstance(node.get("type"), list):
+                counter[0] += 1
+
+        def walk(value):
+            if isinstance(value, dict):
+                visit(value)
+                for item in value.values():
+                    walk(item)
+            elif isinstance(value, list):
+                for item in value:
+                    walk(item)
+
+        walk(schema)
+        assert count[0] <= 16, (schema.get("title"), count[0])
