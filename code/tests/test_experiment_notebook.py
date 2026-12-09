@@ -20,8 +20,6 @@ from evaluation.judge import MANUAL_SCALE_RULE_ID
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "evaluation" / "notebooks" / "experiment.ipynb"
 CONFIG_MARK = "EXPERIMENT_ID = "
-RESULT_CELLS_MARK = "results_df = ex.load_results"
-EXPORT_CELL_MARK = "written = ex.export_results"
 
 QUESTION = "Gegeben ist die Funktion f(x)=cos(x^2+1). Bestimmen Sie f'(x)."
 
@@ -301,14 +299,15 @@ def test_mocked_live_roundtrip_through_notebook_cells(monkeypatch, notebook_env)
     assert runner.namespace["IS_LIVE"] is True
 
     # Phase 1: Tutor-Antworten über den Button-Handler (nicht Run All).
+    experiment = notebook_env["runs"] / "manual" / "exp-demo-001"
     runner.namespace["_on_send_all"](None)
     # Phase 2: Judge über den Button-Handler.
     runner.namespace["_on_judge_run"](None)
-    # Ergebnisse und Export nach den Läufen neu ausführen.
-    runner.run(runner.find(RESULT_CELLS_MARK))
-    runner.run(runner.find(EXPORT_CELL_MARK))
+    # Fragebogen-Summary nach den Batches erneut ausführen: Mappe ist neuer,
+    # Summary noch unbewertet -> sie wird neu erzeugt.
+    runner.run(runner.find("extract_overview_values"))
+    assert (experiment / "derived" / "workbook_summary.xlsx").is_file()
 
-    experiment = notebook_env["runs"] / "manual" / "exp-demo-001"
     workbook = experiment / "workbook.xlsx"
     assert experiment.is_dir()
     book = openpyxl.load_workbook(workbook)
@@ -321,7 +320,7 @@ def test_mocked_live_roundtrip_through_notebook_cells(monkeypatch, notebook_env)
     book.close()
     assert len((experiment / "tutor_responses.jsonl").read_text(encoding="utf-8").splitlines()) == 2
     assert (experiment / "judge_log.csv").is_file()
-    assert (experiment / "derived" / "results_long.csv").is_file()
+    # Ergebnisse und Export liegen jetzt im Auswertungs-Notebook (auswertung.ipynb).
     assert len(list((experiment / "backups").glob("workbook.backup-*.xlsx"))) == 1  # eine je Sitzung (I-05)
     manifest = ex.load_manifest(experiment)
     assert manifest.observed.config_sha256 == "abc"
@@ -347,8 +346,8 @@ def test_analyze_mode_reads_existing_experiment_without_api(monkeypatch, noteboo
     monkeypatch.setattr(requests, "post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("analyze: kein Netz")))
     analyze = _Runner({"MODE = 'demo'": "MODE = 'analyze'"})
     analyze.run_all()
-    assert analyze.namespace["results_df"] is not None
-    assert len(analyze.namespace["results_df"]) == 2
+    # Phase 3/Ergebnisse/Export liegen im Auswertungs-Notebook; hier bleibt die Summary.
+    assert analyze.namespace["summary_path"].is_file()
     assert network.calls == []
 
 
