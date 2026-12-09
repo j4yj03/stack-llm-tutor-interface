@@ -60,12 +60,15 @@ Das Skript erzeugt `real_klausur_erstantworten_summary.xlsx` mit nur der
 
 Die interaktive protocol-2-Testbench (`testbench.ipynb`) und die Legacy-
 Notebooks des manuellen Zyklus (`manuelle_runde.ipynb`, `llm_bewertung.ipynb`)
-wurden entfernt. Funktionsverlust der Testbench-UI (Fall-/Profil-/Stufenwahl,
-Request-Vorschau je Job, Ratings im Notebook, `compare_runs`-Zelle): dieselben
-Funktionen bleiben über die Bibliothek (`evaluation/notebook.py`, `runner.py`,
-`report.py`, `judge.py`) und die CLI (`validate`, `plan`, `run`, `check`,
-`review-export`, `review-import`, `report`) verfügbar — siehe
-[../README.md](../README.md).
+wurden entfernt; anschliessend entfiel auch das Bibliotheksmodul
+`evaluation/notebook.py` (Planung, Demo-Generator, Input-Snapshots) — seine
+Config-Fetch- und Vorschau-Funktionen leben in `evaluation/server_config.py`
+und `evaluation/prompt_preview.py`. Funktionsverluste der Testbench-UI
+(Fall-/Profil-/Stufenwahl, Request-Vorschau je Job, Ratings im Notebook,
+`compare_runs`-Zelle, handgeschriebener Offline-Demogenerator): dieselben
+Funktionen bleiben über die Bibliothek (`runner.py`, `checks.py`, `report.py`,
+`judge.py`) und die CLI (`validate`, `plan`, `run`, `check`, `review-export`,
+`review-import`, `report`) verfügbar — siehe [../README.md](../README.md).
 
 ## Betrieb
 
@@ -74,7 +77,8 @@ Funktionen bleiben über die Bibliothek (`evaluation/notebook.py`, `runner.py`,
   `python -m jupyterlab evaluation/notebooks/experiment.ipynb`.
 - Offline-Tests: `tests/test_manual_experiment.py` (Bibliothek der manuellen
   Runde), `tests/test_experiment_notebook.py` (Notebook-Zellen mit gemocktem
-  Transport), `tests/test_evaluation_notebook.py` (Notebook-Bibliothek).
+  Transport), `tests/test_server_config.py` und `tests/test_prompt_preview.py`
+  (verschobene Bibliotheksfunktionen).
 - Live-Aufrufe speichern serverseitig Chats bzw. verbrauchen Provider-Budget
   (SAIA ~100 Anfragen/h); für Bulk-Läufe die CLI-Alternative
   (`python -m evaluation manual-judge … --execute-live`) nutzen.

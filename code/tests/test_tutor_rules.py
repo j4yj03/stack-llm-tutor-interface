@@ -14,12 +14,58 @@ from app.runtime_config import configuration_hash, public_configuration
 from app.schemas import ContextOptions, StackContext
 from evaluation.checks import run_checks_for_run
 from evaluation.corpus import load_experiment, load_profiles, validate_experiment
-from evaluation.models import PROFILE_FLAG_NAMES
-from evaluation.notebook import prepare_run, read_jsonl
-from evaluation.runner import Runner
+from evaluation.models import (
+    PROFILE_FLAG_NAMES,
+    ContextProfile,
+    ContextProfileSet,
+    Experiment,
+)
+from evaluation.prompt_preview import read_jsonl
+from evaluation.runner import CODE_DIR, Runner, create_run
 from evaluation.task_cases import cases_from_tasks
 
 CODE_DIR = Path(__file__).resolve().parents[1]
+
+
+def _plan_from_tasks(run_dir: Path, tasks_dir: Path, *, case_ids, profile_ids, custom_flags,
+                     hint_levels, level_mode="direct", model=None, base_url="http://testserver",
+                     interaction_script=None, allow_task_derived_cases=True):
+    """Planung auf Bibliotheksebene (Nachfolger des Notebook-`prepare_run`)."""
+    cases = [case for case in cases_from_tasks(tasks_dir)
+             if not case_ids or case.case_id in set(case_ids)]
+    inputs = run_dir.parent / "plan-inputs"
+    inputs.mkdir(parents=True, exist_ok=True)
+    corpus_path = inputs / "cases.jsonl"
+    corpus_path.write_text("".join(case.model_dump_json() + "\n" for case in cases), encoding="utf-8")
+    available = load_profiles(CODE_DIR / "evaluation/data/context_profiles.json").by_id()
+    profiles = [
+        ContextProfile(profile_id="custom", description="Test-Kontext.", **custom_flags)
+        if pid == "custom" else available[pid]
+        for pid in profile_ids
+    ]
+    profiles_path = inputs / "profiles.json"
+    profiles_path.write_text(
+        ContextProfileSet(schema_version="1.0", profiles=profiles).model_dump_json(indent=2),
+        encoding="utf-8",
+    )
+    experiment = Experiment(
+        schema_version="1.0",
+        experiment_id="tutor-rules-roundtrip",
+        protocol_version="eval-protocol-2",
+        condition_id="test-condition",
+        level_mode=level_mode,
+        interaction_script=interaction_script or [],
+        corpus_file=str(corpus_path),
+        profiles=profile_ids,
+        hint_levels=hint_levels,
+        models=[model] if model else [],
+        allow_unverified_cases=True,
+        allow_task_derived_cases=allow_task_derived_cases,
+    )
+    experiment_path = inputs / "experiment.json"
+    experiment_path.write_text(experiment.model_dump_json(indent=2), encoding="utf-8")
+    return create_run(run_dir=run_dir, experiment_path=experiment_path, corpus_path=corpus_path,
+                      profiles_path=profiles_path, base_url=base_url)
 
 
 class FakeClient:
@@ -254,25 +300,24 @@ def test_task_condition_and_script_roundtrip_through_actual_api(api, monkeypatch
     monkeypatch.setattr(config, "DEFAULT_HINT_LEVEL", 0)
     flags = {name: name in {"include_question_text", "include_student_answer", "include_chat_history"}
              for name in PROFILE_FLAG_NAMES}
-    options = {
-        "run_dir": tmp_path / "roundtrip", "corpus_path": None, "profiles_path": CODE_DIR / "evaluation/data/context_profiles.json",
-        "tasks_dir": CODE_DIR / "tasks", "case_ids": ["task-prod-missing-term-001"], "profile_ids": ["custom"],
-        "custom_flags": flags, "hint_levels": [0], "level_mode": "server_start", "model": config.TUTOR_LLM_MODEL,
-        "mode": "live", "base_url": "http://testserver", "allow_task_derived_cases": True,
-        "interaction_script": [{"message": "Ich verstehe nicht.", "elapsed_seconds": 200, "confusion_signal": True}],
-    }
-    prepare_run(**options)
+    run_dir = tmp_path / "roundtrip"
+    manifest = _plan_from_tasks(
+        run_dir, CODE_DIR / "tasks", case_ids=["task-prod-missing-term-001"], profile_ids=["custom"],
+        custom_flags=flags, hint_levels=[0], level_mode="server_start", model=config.TUTOR_LLM_MODEL,
+        interaction_script=[{"message": "Ich verstehe nicht.", "elapsed_seconds": 200, "confusion_signal": True}],
+    )
+    assert manifest["counts"]["jobs"] == 2
     def transport(method, url, body, timeout):
         response = client.request(method, url, json=body if method == "POST" else None,
                                   headers={"X-Evaluation-Token": "test-evaluation-token"})
         return response.status_code, response.json(), None, ""
-    stats = Runner(options["run_dir"], transport=transport).run(execute_live=True)
+    stats = Runner(run_dir, transport=transport).run(execute_live=True)
     assert stats["success"] == 2
-    records = read_jsonl(options["run_dir"] / "generations.jsonl")
+    records = read_jsonl(run_dir / "generations.jsonl")
     assert [record["returned"]["hint_level"] for record in records] == [0, 1]
     assert records[1]["returned"]["baseline_hint_level"] == 0
-    run_checks_for_run(options["run_dir"])
-    assert not [check for check in read_jsonl(options["run_dir"] / "checks.jsonl")
+    run_checks_for_run(run_dir)
+    assert not [check for check in read_jsonl(run_dir / "checks.jsonl")
                 if check["check_id"] in {"response_identity", "context_options_match", "prompt_required_content"}
                 and check["status"] == "fail"]
 
@@ -314,9 +359,9 @@ def test_optional_judge_roundtrip_does_not_enter_human_metrics(api, monkeypatch,
     monkeypatch.setattr(evaluation_api, "create_llm_client", lambda *args, **kwargs: fake_judge)
     run_dir = tmp_path / "generator-and-judge"
     flags = {name: name in {"include_question_text", "include_student_answer"} for name in PROFILE_FLAG_NAMES}
-    prepare_run(run_dir, None, CODE_DIR / "evaluation/data/context_profiles.json",
-                ["task-prod-missing-term-001"], ["custom"], flags, [1], config.TUTOR_LLM_MODEL,
-                "live", "http://testserver", tasks_dir=CODE_DIR / "tasks", allow_task_derived_cases=True)
+    _plan_from_tasks(run_dir, CODE_DIR / "tasks", case_ids=["task-prod-missing-term-001"],
+                     profile_ids=["custom"], custom_flags=flags, hint_levels=[1],
+                     model=config.TUTOR_LLM_MODEL)
     def transport(method, url, body, timeout):
         response = client.request(method, url, json=body if method == "POST" else None,
                                   headers={"X-Evaluation-Token": "test-evaluation-token"})

@@ -50,7 +50,8 @@ Zweitmodellratings bleiben getrennt. Konzept:
 | `models.py` | Strenge Datenmodelle (unbekannte Felder → Fehler) |
 | `corpus.py` | Fall-/Profil-/Experiment laden, Eignung, Request-Payload |
 | `runner.py` | Deterministischer Session-/Turnplan, Bedingungsidentitaet, Serverpreflight, gewichtetes Budget, Journal und Resume |
-| `notebook.py` | Auswahl-Snapshots, lokale Prompt-Vorschau, explizit markierte Offline-Demo |
+| `server_config.py` | Expliziter geschuetzter Config-GET (`fetch_server_configuration`), offline geladener, gepruefter Public-Snapshot (`load_expected_configuration`); Credential-Echo abgewiesen |
+| `prompt_preview.py` | Lokale Prompt-Vorschau (Doppelguard greift; kein beobachteter Serverprompt) und `read_jsonl`-Helfer |
 | `checks.py` | Automatische Prüfungen + begrenzte symbolische Formelprüfung |
 | `report.py` | Human-Review-Export/-Import, bedingungs-/phasen-/turnbewusste Reports und `compare_runs` |
 | `task_cases.py` | Offlineableitung authored Taskbeispiele; niemals STACK-/PRT-Verifizierung |
@@ -263,34 +264,30 @@ python -m pip install -r requirements-evaluation.txt
 Die interaktive Testbench (`testbench.ipynb`) wurde im Rückbau A.7 entfernt.
 Protocol-2-Bedingungen laufen über ein Experiment-JSON plus CLI (`validate`,
 `plan`, `run --execute-live`, `check`, `review-export`, `review-import`,
-`report`) oder über die Bibliothek (`prepare_run`, `write_demo_results`,
-`preview_messages`, `verify_notebook_inputs` in `evaluation/notebook.py`).
-Der Wegfall der Notebook-UI — Fall-/Profil-/Stufenselektoren, Request-/Prompt-
-Vorschau je Job, Ratings im Notebook und die `compare_runs`-Zelle — ist ein
-dokumentierter Funktionsverlust; dieselben Funktionen bleiben über die
+`report`) oder über die Bibliothek (`create_run`/`Runner` in
+`evaluation/runner.py`, `preview_messages` in `evaluation/prompt_preview.py`,
+`fetch_server_configuration`/`load_expected_configuration` in
+`evaluation/server_config.py`). Der Wegfall der Notebook-UI — Fall-/Profil-/
+Stufenselektoren, Request-/Prompt-Vorschau je Job, Ratings im Notebook, die
+`compare_runs`-Zelle sowie der handgeschriebene Offline-Demogenerator — ist
+ein dokumentierter Funktionsverlust; dieselben Funktionen bleiben über die
 Bibliotheksfunktionen und Python-Aufrufe erreichbar.
 
 1. Offline prüfen und planen: `validate` und `plan` mit einem Experiment aus
    `evaluation/experiments/` (eigene Eingaben ueber `--cases`/`--profiles`
-   und ein separat validiertes Experiment-JSON). Korpus, Profile, Aufgaben,
-   Schema und Experiment werden unter `runs/<RUN_ID>/inputs/` eingefroren.
+   und ein separat validiertes Experiment-JSON). Manifest und Plan pinnen
+   Corpus-/Profil-/Experiment-/Policy-Hashes und die Bedingungsidentitaet.
    Geaenderte Konfiguration erfordert einen neuen Lauf; ein geplanter Lauf
    startet sich nie selbst.
-2. Lokale Demo ohne Netz/LLM/Datenbank: `prepare_run(...)` +
-   `write_demo_results(run_dir)`. Die Demoausgaben sind handgeschrieben und
-   deutlich als `offline_demo` markiert; sie zeigen die Checks
-   einschliesslich einer absichtlich offengelegten Loesung. Ein geplanter
-   `server_start` bleibt `not_executed`, statt eine Startwahl/Adaption zu
-   erfinden.
-3. Fuer echte Tutorhinweise: isolierte Tutorinstanz mit eigener
+2. Fuer echte Tutorhinweise: isolierte Tutorinstanz mit eigener
    `DATABASE_PATH`, dann `run --execute-live` (Fortsetzung `--resume`).
    Providerkeys bleiben auf dem Server; geschuetzte Funktionen nutzen
    dasselbe Evaluation-Credential (EVALUATION_LLM_API_KEY, sonst
    TUTOR_LLM_API_KEY) wie der Server.
-4. Automatische Checks (`check`) auswerten; den neutralen CSV-Bogen extern
+3. Automatische Checks (`check`) auswerten; den neutralen CSV-Bogen extern
    bewerten (ohne Modell-/Profilspalten, `review_mapping.json` nicht
    weitergeben) und mit `review-import` einlesen.
-5. Bericht mit `report`. CSVs, Diagramme, Referenzdaten und Rohprompts
+4. Bericht mit `report`. CSVs, Diagramme, Referenzdaten und Rohprompts
    liegen nur im git-ignorierten Laufordner. Bedingungsvergleiche erzeugt
    `report` ueber mehrere Läufe; effektive Stufen/Phasen sind Ergebnisse,
    keine Match-Schluessel.
@@ -333,9 +330,14 @@ Bei der CLI setzt `--resume` offene Jobs fort; das Stundenbudget wird fuer
 diesen Lauf aus dem Journal rekonstruiert. Nutzung anderer Laeufe/Clients
 wird nicht vom lokalen Runnerbudget erfasst.
 
-Die Bedingungsfelder sind im Experiment-JSON bzw. als `prepare_run`-Parameter
-festzulegen; der Planer kann Deployregeln nicht ueber beliebige Prompt-
-Overrides aendern:
+Die Bedingungsfelder sind im Experiment-JSON festzulegen (beim CLI-Pfad
+direkt, sonst via Bibliotheksbau des Experimentobjekts); der Planer kann
+Deployregeln nicht ueber beliebige Prompt-Overrides aendern. Die Felder
+entsprechen den Experiment-Attributen (`condition_id`, `level_mode`,
+`use_server_context`, `interaction_script`, `hint_levels`, `repetitions`,
+`allow_unverified_cases`, `allow_task_derived_cases`, `models`); der
+geschuetzte Config-GET und der Judge laufen separat ueber ihre eigenen
+Freigaben:
 
 | Feld | Default | Verhalten |
 |---|---|---|
@@ -353,34 +355,34 @@ Overrides aendern:
 | `JUDGE_COMPARE_HUMANS` | `False` | Separate Abweichungstabellen, keine Ratingaggregation |
 | `COMPARE_RUN_DIRS` | `[]` | Offlinevergleich weiterer gespeicherter Bedingungen |
 
-`custom_flags` aktiviert im Default Task/Antwort, Diagnose/Feedback und
-Lernziele, aber keine in diesen Tasks fehlenden `math_rules`. Der JSONL-Katalog
-hat weiterhin die 12 Fixtures; `CASE_IDS` passend zur gewaehlten Quelle setzen.
-Keine Aenderung am Produktions-`.env` oder an Serverregeln durch Planer-/Experimentparameter.
+`custom_flags` (Notebook-/Bibliotheksweg, heute nur noch Testhilfsfunktion)
+aktivierte im Default Task/Antwort, Diagnose/Feedback und Lernziele, aber
+keine in diesen Tasks fehlenden `math_rules`. Der JSONL-Katalog hat weiterhin
+die 12 Fixtures; `CASE_IDS` passend zur gewaehlten Quelle setzen. Keine
+Aenderung am Produktions-`.env` oder an Serverregeln durch Planer-/Experimentparameter.
 Der geschuetzte Config-GET ist Netzwerk, aber kein LLM-Aufruf; Demo- und
 Analyse-Plaene unterdruecken ihn auch bei gesetztem `fetch=True`.
 
-`prepare_run` friert auch Task-/Schemaquellen, optionalen Public-Snapshot und
-Bedingungs-/Skriptidentitaet ein. Ohne Skript ist Historie weiterhin unzulaessig.
+`create_run` friert Corpus-/Profil-/Experiment-/Policy-Hashes und die
+Bedingungs-/Skriptidentitaet ins Manifest ein; Task-/Schema-Snapshots (ehem.
+`prepare_run`) entfallen. Ohne Skript ist Historie weiterhin unzulaessig.
 Planungs-/Experimentidentitaet nutzt `eval-protocol-2`; bestehende
 `pilot.json`/`context_core.json` behalten ihre eigene `eval-protocol-1`-Identitaet.
 Studienabschnitte und API-`stage="diagnostic"|"hint"` nicht gleichsetzen.
-Demo schreibt feste handgeschriebene Stage-0-/Hintausgaben; `server_start`
-bleibt `not_executed`, weil keine Startwahl/Adaption erfunden wird. Eine lokale
-Preview wird nur fuer direkte initiale Stufen mit expliziten Flags erstellt,
-nicht fuer Serverstart, Serverdefaults oder abhaengige Chathistorie.
+Eine lokale Preview wird nur fuer direkte initiale Stufen mit expliziten
+Flags erstellt, nicht fuer Serverstart, Serverdefaults oder abhaengige
+Chathistorie.
 
 Committete Notebooks muessen output- und execution-count-frei bleiben;
 untrusted Texte in HTML escapen. Teststatus im konkreten Testlauf feststellen,
 keine globale Passzahl aus vorhandenen Zellen ableiten.
 
 `MODE='analyze'` (Experiment-Notebook) dispatcht nicht, kann beim erneuten
-Ausfuehren der Ergebnis-/Exportzellen aber Checks und abgeleitete Dateien
-schreiben. Das ist nicht strikt read-only: passende Quellen und
-Policyhashes sind weiterhin notwendig. Notebook-Snapshots koennen ohne die
-urspruenglichen Eingabepfade analysiert werden; CLI-Runs brauchen die im
-Manifest referenzierten Inputs. Der aeltere `auswertung.ipynb`-Pfad arbeitet
-noch teilweise CWD-relativ und mit eigenen Aggregationen; fuer belastbare
+Ausfuehren der Ergebnis-/Exportzellen aber abgeleitete Dateien schreiben.
+Das ist nicht strikt read-only: passende Quellen- und Policyhashes sind
+weiterhin notwendig. CLI-Runs brauchen die im Manifest referenzierten
+Inputs. Der aeltere `auswertung.ipynb`-Pfad arbeitet noch teilweise
+CWD-relativ und mit eigenen Aggregationen; fuer belastbare
 Bedingungs-/Modellmetriken `report.py` verwenden, nicht dessen historische
 Tabellen mit aktuellen Reports gleichsetzen.
 

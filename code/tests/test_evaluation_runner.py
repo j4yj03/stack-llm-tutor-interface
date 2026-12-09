@@ -248,6 +248,16 @@ def test_resume_aborts_on_changed_corpus(tmp_path):
         corpus_path.write_text(original, encoding="utf-8")
 
 
+def test_create_run_never_overwrites_an_existing_run(tmp_path):
+    """Geplante Läufe sind unveränderlich; Bedingungen brauchen eine neue Run-ID."""
+    run_dir = make_run_dir(tmp_path)
+    manifest_before = (run_dir / "manifest.json").read_bytes()
+    with pytest.raises(RunnerError, match="not empty"):
+        make_run_dir(tmp_path)
+    assert (run_dir / "manifest.json").read_bytes() == manifest_before
+    assert load_manifest(run_dir)["hashes"]["plan_file"]
+
+
 def test_resume_keeps_the_budget_from_previous_kernel(tmp_path):
     run_dir = make_run_dir(tmp_path)
     failing = fake_transport_factory(status=500, body={"detail": "x"})

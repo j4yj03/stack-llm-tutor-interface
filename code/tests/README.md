@@ -35,7 +35,7 @@ sie verbrauchen echte LLM-Aufrufe.
 |---|---|
 | `conftest.py` | gemeinsame Fixtures: `hint_policy`, `prompt_builder`, `stack_context`, isolierter `chat_store` (tmp-SQLite) |
 | `test_api.py` | FastAPI-Endpunkte mit **gemocktem LLM** und isolierter SQLite-DB: HTML-Chat/Folgehints, Retry-Endpunkt (Wiederholung ohne Frage-Dublette, Versuchsstufe, Stufenregeln), exakter Debug-Prompt, Moodle-Varianten (`question_text`/`funktion`), Modell-/Längenvalidierung, Escaping, UUID-Fehler, API-Verlauf, HTTP 429/502, keine Rückstufung, Browser-LF/CRLF sowie KaTeX-Einbindung (SRI/no-referrer) und CAS-zu-LaTeX-Anzeige mit rohem Fallback |
-| `test_tutor_rules.py` | Gemockte echte API-Roundtrips: Stage 0, Requestflags bei Startwahl, effektiver Historiencap, Adaption/Simulationsauth, aktive Configidentitaet, begrenzte strukturierte Texte, additive DB-Migration und Task-/Skriptpayloads |
+| `test_tutor_rules.py` | Gemockte echte API-Roundtrips: Stage 0, Requestflags bei Startwahl, effektiver Historiencap, Adaption/Simulationsauth, aktive Configidentitaet, begrenzte strukturierte Texte, additive DB-Migration und Task-/Skriptpayloads; Planung auf Bibliotheksebene (`cases_from_tasks` + `create_run`, Nachfolger des Notebook-`prepare_run`) |
 | `test_task_loader.py` | Textbaustein-Validierung (`{funktion}`-Platzhalter, Länge) und Generik-Prüfung der echten Aufgaben: keine festen Beispielwerte in Frage text, Template, Lernzielen, Diagnosen und `given_data` |
 | `test_config.py` | Fail-fast-Umgebungsparsing, Stufen-/Token-/Temperaturgrenzen, Modi, Stage-0-Flags, Pfadaufloesung und Evaluationtokenpflicht |
 | `test_runtime_config.py` | Effektive Kontextflags, Stage-0-Obergrenze ohne Requestmutation, Diagnosefilter, geheimnisfreier Snapshot und kanonische Hashidentitaet |
@@ -61,7 +61,8 @@ sie verbrauchen echte LLM-Aufrufe.
 | `test_evaluation_checks.py` | Tatsaechliche Prompts/effektive Flags/aktive Policy, deaktivierte Regeln, Doppelguard und begrenzte sichere Symbolik |
 | `test_evaluation_report.py` | Humanratingimport, neutrale Referenzen, Teilratings, Demofilter und bedingungs-/phasen-/turnbewusste Paare |
 | `test_evaluation_judge.py` | Eigener Live-Gate, expliziter verschiedener Alias, authentifizierter Config-/Judgevertrag, Targethashes, getrennte Journale, keine Humanratingkontamination; optionaler separater Evaluation-Endpoint (`EVALUATION_LLM_BASE_URL`/`EVALUATION_LLM_API_KEY`, Fallback auf Tutorwerte) und eigener Judge-API-Modus (`EVALUATION_LLM_API_MODE`, leer = Tutormodus; Snapshot mit `judge_api_mode`) |
-| `test_evaluation_notebook.py` | Bibliotheksebene der Notebook-Unterstuetzung (`prepare_run`, `write_demo_results`, `preview_messages`, `verify_notebook_inputs`, Config-Fetch): Offlineplaene, gefrorene Inputs, Task-Snapshots, Public-Snapshots ohne Credential-Echo |
+| `test_server_config.py` | Geschuetzter Config-GET als eigenes Lese-Gate (Demo/Analyze dispatchen nicht), Public-Snapshot ohne Credential-Echo, Transport-Header ohne Token-Log, Fehler ohne Upstream-Text |
+| `test_prompt_preview.py` | Lokale Vorschau mit echtem Doppelguard (Loesungsschritte nur Stufe >= 3, Endloesung nur Stufe 4) und Abwesenheit bei unbekannten Start-/Folgefaellen |
 | `test_experiment_notebook.py` | `experiment.ipynb`: committet output-frei und Demo-Standard, Demo ohne Netz/Dateien, Live-Gates, gemockter Tutor-/Judge-Roundtrip inkl. Provider-Schalter, Analyse ohne Netz |
 | `scripts/` | eigenständige Diagnose-Skripte, kein Bestandteil der Testausführung (siehe `scripts/README.md`) |
 
@@ -110,8 +111,8 @@ python -m pytest tests/test_task_cases.py tests/test_evaluation_real_cases.py \
     tests/test_evaluation_corpus.py \
     tests/test_evaluation_conditions.py tests/test_evaluation_runner.py \
     tests/test_evaluation_checks.py tests/test_evaluation_report.py \
-    tests/test_evaluation_judge.py tests/test_evaluation_notebook.py \
-    tests/test_experiment_notebook.py \
+    tests/test_evaluation_judge.py tests/test_server_config.py \
+    tests/test_prompt_preview.py tests/test_experiment_notebook.py \
     -m "not integration" -v
 ```
 

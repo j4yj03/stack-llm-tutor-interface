@@ -72,7 +72,7 @@ The evaluation client is separate from the server:
 
 ```text
 cases + profiles + deployment condition + start selection + explicit script
-    -> deterministic session/turn plan, hashes and input snapshots (offline)
+    -> deterministic session/turn plan and hashes (offline)
     -> authorized health/config preflight and fresh POST /api/tutor/start
     -> dependent /message turns, only after predecessor success
     -> actual outputs/prompts/options/policy/configuration/decisions
@@ -114,7 +114,8 @@ stack-llm-tutor-interface/
 │   │   ├── models.py
 │   │   ├── corpus.py
 │   │   ├── runner.py
-│   │   ├── notebook.py
+│   │   ├── server_config.py
+│   │   ├── prompt_preview.py
 │   │   ├── checks.py
 │   │   ├── report.py
 │   │   ├── task_cases.py
@@ -1020,7 +1021,8 @@ chats on the server, so use an isolated Tutor instance with its own database.
 | `models.py` | Strict Pydantic 2 models for cases, profiles, experiments; unknown fields rejected |
 | `corpus.py` | Loading, duplicate/reference checks, profile eligibility, request payloads |
 | `runner.py` | Deterministic session/turn plan, condition/config hashes, journal, weighted budget, live gate, resume |
-| `notebook.py` | Frozen cases/profiles/task/schema/config inputs, local preview, clearly marked hand-written demos |
+| `server_config.py` | Explicit protected config-GET gate (`fetch_server_configuration`), offline validated public snapshot loading (`load_expected_configuration`); credential echo rejected |
+| `prompt_preview.py` | Local pre-request prompt preview (double reference guard applies; not an observed server prompt) and `read_jsonl` helper |
 | `checks.py` | Actual prompt/option checks, word limits, level mentions, limited disclosure detection |
 | `report.py` | Neutral human review CSV, validated rating import, condition/phase/turn-aware reports and `compare_runs` |
 | `task_cases.py` | Offline case derivation from explicit authored task examples, never STACK/PRT evidence |
@@ -1154,8 +1156,9 @@ optional `rubric-1.0` judge) has no interactive notebook anymore: the former
 removed notebook-bound UI — case/profile/level selectors, per-job request
 preview, in-notebook rating entry and the `compare_runs` cell — is a
 documented functional loss; the same functionality remains available through
-the library (`evaluation/notebook.py` for offline preparation and preview,
-`runner.py`, `checks.py`, `report.py`, `judge.py`) and the CLI (`validate`,
+the library (`evaluation/server_config.py` and `evaluation/prompt_preview.py`
+for configuration reads and preview, `runner.py`, `checks.py`, `report.py`,
+`judge.py`) and the CLI (`validate`,
 `plan`, `run`, `check`, `review-export`, `review-import`, `report`). A planned
 run never starts itself; live batches require explicit `--execute-live`.
 `TUTOR_EVALUATION_RUNS` and `TUTOR_BASE_URL` optionally override output root
@@ -1172,10 +1175,8 @@ confuse it with profile `base`, the operational default 1 or a session's
 stored initial baseline.
 
 CLI-planned runs require their manifest-referenced original input files;
-runs whose inputs were snapshotted by `prepare_run` can be analyzed without
-them. Analyze is not strictly read-only: recomputing checks and derived
-artifacts still requires matching source/policy hashes. Do not edit snapshots
-or hashes to bypass that check; use the matching source version or a new run.
+do not edit snapshots or hashes to bypass that check; use the matching
+source version or a new run.
 
 The local preview is only for direct initial targets with explicit context
 flags, not server selection/defaults or guessed follow-up history. It is not an
@@ -1515,7 +1516,8 @@ tests/
 ├── test_evaluation_checks.py
 ├── test_evaluation_report.py
 ├── test_evaluation_judge.py
-├── test_evaluation_notebook.py
+├── test_server_config.py
+├── test_prompt_preview.py
 ├── test_experiment_notebook.py
 └── test_moodle_snippets.js        # Node test doubles, not pytest
 ```
@@ -1614,15 +1616,18 @@ Demo by default, Tutor and Judge batches only through explicit buttons after the
 offer protocol-2 condition work (no condition matrix, `rubric-1.0`, `compare_runs`
 in the notebook; these remain available through the library and CLI).
 
-`test_evaluation_notebook.py` covers the library-level notebook support
-(`prepare_run`, `write_demo_results`, `preview_messages`, `verify_notebook_inputs`,
-config fetch) with temporary run directories. `test_experiment_notebook.py`
-executes trusted `experiment.ipynb` cells with mocked transports. Optional
-notebook/SymPy dependencies can produce explicit skips; skips are not proof
-that these paths work. For notebook changes, install `requirements-evaluation.txt`
-and ensure those tests run. Never modify the checked-in corpus to simulate
-resume changes; use a temporary corpus copy. Do not write tests against the
-user's real database or existing runs.
+`test_experiment_notebook.py` executes trusted `experiment.ipynb` cells with
+mocked transports. Optional notebook/SymPy dependencies can produce explicit
+skips; skips are not proof that these paths work. For notebook changes,
+install `requirements-evaluation.txt` and ensure those tests run. Never
+modify the checked-in corpus to simulate resume changes; use a temporary
+corpus copy. Do not write tests against the user's real database or existing
+runs. The former `test_evaluation_notebook.py` (notebook-bound and
+`prepare_run`-centric tests) was removed in the plan-A.7 teardown; the
+moved-function tests live in `test_server_config.py` and
+`test_prompt_preview.py`, and roundtrip coverage is library-level
+(`test_evaluation_runner.py`, `test_evaluation_conditions.py`,
+`test_evaluation_judge.py`, `test_evaluation_report.py`).
 
 The `Übersicht` sheet of the real-round workbook carries additional columns
 J–R ("Tutor LLM", "Tutor LLM Systempromt", "Tutor LLM Antwort (Stufe 0)",
@@ -1643,13 +1648,6 @@ the request draft is `docs/eval/manuell_erstantworten/email_professor_blind_rati
 Blinded re-ratings remain a separate calibration observation: never pool them
 with the workbook's own human columns (E/F) or the judge columns (G/H), and
 never into `ratings.jsonl` or research metrics.
-
-`test_evaluation_notebook.py` executes trusted repository code cells and uses
-temporary run directories. Optional notebook/SymPy dependencies can produce
-explicit skips; skips are not proof that these paths work. For notebook
-changes, install `requirements-evaluation.txt` and ensure those tests run.
-Never modify the checked-in corpus to simulate resume changes; use a temporary
-corpus copy. Do not write tests against the user's real database or existing runs.
 
 ### Integration tests
 
@@ -2003,7 +2001,8 @@ python -m pytest tests/test_tutor_rules.py tests/test_task_cases.py \
     tests/test_manual_experiment.py tests/test_experiment_notebook.py \
     tests/test_evaluation_conditions.py tests/test_evaluation_runner.py \
     tests/test_evaluation_checks.py tests/test_evaluation_report.py \
-    tests/test_evaluation_judge.py tests/test_evaluation_notebook.py \
+    tests/test_evaluation_judge.py tests/test_server_config.py \
+    tests/test_prompt_preview.py tests/test_experiment_notebook.py \
     -m "not integration" -v
 ```
 
@@ -2095,8 +2094,10 @@ A change is complete only when:
 - model and prompt configuration remain reproducible
 - environment/policy overrides are validated; health/config/generation observe
   the same active policy/hash without credentials or unapproved live preflight
-- evaluation changes preserve live gating, input snapshots, demo exclusion,
-  honest missing-data/uncertainty states, and model-aware paired comparisons
+- evaluation changes preserve live gating, input/identity hashes, demo exclusion
+  (report/judge keep filtering `execution_source` even though the demo generator
+  path was removed in the plan-A.7 teardown), honest missing-data/uncertainty
+  states, and model-aware paired comparisons
 - stage-0/current-message, explicit/fixed/individual start, immutable baseline,
   next-turn adaptation/failure semantics and additive migration remain tested
 - generator/human and judge reports/ratings stay separate, with condition/turn
