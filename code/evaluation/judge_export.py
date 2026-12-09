@@ -263,7 +263,7 @@ def _load_sidecar(sidecar_path: Path) -> dict:
     return sidecar
 
 
-def build_manual_workbook(
+def build_judge_workbook(
     cases_path: Path,
     output_path: Path,
     template_path: Path = DEFAULT_TEMPLATE,

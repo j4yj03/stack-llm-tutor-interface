@@ -22,13 +22,14 @@ from evaluation.report import (
     export_review_packet,
     import_review_ratings,
 )
+from evaluation import judge
 from evaluation.runner import Runner, RunnerError, create_run
 
 EVAL_DIR = Path(__file__).resolve().parent
 DEFAULT_CASES = EVAL_DIR / "data" / "example_cases.jsonl"
 DEFAULT_PROFILES = EVAL_DIR / "data" / "context_profiles.json"
 DEFAULT_EXPERIMENT = EVAL_DIR / "experiments" / "pilot.json"
-DEFAULT_MANUAL_TEMPLATE = (
+DEFAULT_JUDGE_TEMPLATE = (
     Path(__file__).resolve().parents[2] / "docs" / "eval"
     / "manuell_erstantworten" / "manuell_erstantworten_AZ.xlsx"
 )
@@ -114,12 +115,12 @@ def cmd_cases_from_export(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_manual_export(args: argparse.Namespace) -> int:
+def cmd_judge_export(args: argparse.Namespace) -> int:
     """Erzeugt ein manuelles Bewertungsarbeitsbuch (offline)."""
-    from evaluation.manual_export import build_manual_workbook
+    from evaluation.judge_export import build_judge_workbook
 
     try:
-        result = build_manual_workbook(
+        result = build_judge_workbook(
             cases_path=Path(args.cases),
             output_path=Path(args.output),
             template_path=Path(args.template),
@@ -134,12 +135,10 @@ def cmd_manual_export(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_manual_judge(args: argparse.Namespace) -> int:
+def cmd_judge(args: argparse.Namespace) -> int:
     """Manuelle-Skala-Bewertung (0-5 + Begruendung) des Arbeitsbuchs."""
-    from evaluation.manual_judge import ManualJudgeError, run_manual_judge
-
     try:
-        result = run_manual_judge(
+        result = judge.run_judge(
             workbook_path=Path(args.workbook),
             task_path=Path(args.task),
             hypotheses_path=Path(args.hypotheses) if args.hypotheses else None,
@@ -149,7 +148,7 @@ def cmd_manual_judge(args: argparse.Namespace) -> int:
             execute_live=args.execute_live,
             timeout=float(args.http_timeout),
         )
-    except (ManualJudgeError, CorpusError, OSError, ValueError) as error:
+    except (judge.JudgeError, CorpusError, OSError, ValueError) as error:
         return _fail(str(error))
     _print_json(result)
     return 0 if result.get("ok") else 2
@@ -351,12 +350,12 @@ def build_parser() -> argparse.ArgumentParser:
     export_parser.set_defaults(func=cmd_cases_from_export)
 
     manual_parser = subparsers.add_parser(
-        "manual-export",
+        "judge-export",
         help="Manuelles Bewertungsarbeitsbuch aus einem Korpus erzeugen (offline)",
     )
     manual_parser.add_argument("--cases", required=True)
     manual_parser.add_argument("--output", required=True)
-    manual_parser.add_argument("--template", default=str(DEFAULT_MANUAL_TEMPLATE))
+    manual_parser.add_argument("--template", default=str(DEFAULT_JUDGE_TEMPLATE))
     manual_parser.add_argument("--template-sheet", default="A1")
     manual_parser.add_argument("--hypotheses", default=None)
     manual_parser.add_argument("--sidecar", default=None)
@@ -364,10 +363,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--overwrite", action="store_true",
         help="Die angegebene Ausgabedatei explizit ersetzen",
     )
-    manual_parser.set_defaults(func=cmd_manual_export)
+    manual_parser.set_defaults(func=cmd_judge_export)
 
     manual_judge_parser = subparsers.add_parser(
-        "manual-judge",
+        "judge",
         help="Manuelle-Skala-Bewertung (LLM) des Arbeitsbuchs; offline nur Plan + Spalten",
     )
     manual_judge_parser.add_argument("--workbook", required=True)
@@ -377,14 +376,14 @@ def build_parser() -> argparse.ArgumentParser:
     manual_judge_parser.add_argument("--limit", type=int, default=None)
     manual_judge_parser.add_argument(
         "--overwrite", action="store_true",
-        help="Bereits gefuellte LLM-Spalten (F/G) explizit ersetzen",
+        help="Bereits gefuellte Judge-Spalten (G/H) explizit ersetzen",
     )
     manual_judge_parser.add_argument(
         "--execute-live", action="store_true",
-        help="Explizite Freigabe: geschuetzte manual-judge-Anfragen senden",
+        help="Explizite Freigabe: geschuetzte Judge-Anfragen senden",
     )
     manual_judge_parser.add_argument("--http-timeout", type=float, default=420.0)
-    manual_judge_parser.set_defaults(func=cmd_manual_judge)
+    manual_judge_parser.set_defaults(func=cmd_judge)
 
     default_profile_args = {
         "cases": str(DEFAULT_CASES),

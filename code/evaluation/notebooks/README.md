@@ -12,19 +12,19 @@ Stand: 2026-12-09. Committed Notebooks sind output- und execution-count-frei;
 flowchart LR
     V["vorlage_neue_runde.xlsx<br/>(unveraendert)"] -->|Kopie| W["workbook.xlsx je EXPERIMENT_ID"]
     W -->|Phase 1: Tutor, POST /api/tutor/start| W
-    W -->|Phase 2: Judge, manual-judge: Spalten G/H| W
+    W -->|Phase 2: Judge, /api/evaluation/judge (manual-judge-1.1): Spalten G/H| W
     W -->|Phase 3: Mensch in Spalten E/F| W
     W -->|Ergebnis| R["derived/*.csv"]
 ```
 
 | Notebook | Aufgabe | Modi |
 |---|---|---|
-| [`experiment.ipynb`](experiment.ipynb) | **Konsolidiertes Experiment (Teil A):** `EXPERIMENT_ID` steuert Vorlagenkopie, Tutor-Runde (`POST /api/tutor/start`, sequentiell, 429/Transportfehler brechen ab), Judge-Runde (`manual-judge`, Judge-Alias ≠ Tutor-Alias), Human-Hinweis (E/F), Ergebnistabellen (Human und Judge getrennt) und CSV-Export. Optionaler Provider-Abgleich direkt nach dem Tutor-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`) bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_JUDGE`), je separat abschaltbar. Standard `MODE='demo'`: kein Netz, keine Dateien. Live nur mit `MODE='live'`, `EXECUTE_LIVE=True` und `CONFIRM_ISOLATED_TUTOR=True`. Keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (dafür Bibliothek/CLI). |
-| [`auswertung.ipynb`](auswertung.ipynb) | **Historischer** Offline-Artefaktleser (CWD-relativ, eigene Aggregationen). Für belastbare Bedingungs-/Modellmetriken die CLI `report.py` verwenden (Known Issue 13). |
+| [`experiment.ipynb`](experiment.ipynb) | **Konsolidiertes Experiment (Teil A):** `EXPERIMENT_ID` steuert Vorlagenkopie, Tutor-Runde (`POST /api/tutor/start`, sequentiell, 429/Transportfehler brechen ab), Judge-Runde (`judge` mit `rubric="manual-judge-1.1"`, Judge-Alias ≠ Tutor-Alias), Human-Hinweis (E/F), Ergebnistabellen (Human und Judge getrennt) und CSV-Export. Optionaler Provider-Abgleich direkt nach dem Tutor-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`) bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_JUDGE`), je separat abschaltbar. Standard `MODE='demo'`: kein Netz, keine Dateien. Live nur mit `MODE='live'`, `EXECUTE_LIVE=True` und `CONFIRM_ISOLATED_TUTOR=True`. Keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (dafür Bibliothek/CLI). |
+| [`auswertung.ipynb`](auswertung.ipynb) | **Historischer** Offline-Artefaktleser (CWD-relativ, eigene Aggregationen). Für belastbare Bedingungs-/Modellmetriken die CLI `report.py` verwenden (Known Issue 13). E6 (2026-12-09, Nutzerentscheidung): bewusst **behalten**; geplant ist der Einbau einer Auswertung der `derived/*.csv` mit seaborn/matplotlib — bis dahin sind seine Tabellen keine aktuellen Bedingungsreports. |
 
-Die Tutor-/Judge-Logik liegt in `evaluation/manual_experiment.py`
+Die Tutor-/Judge-Logik liegt in `evaluation/judge_experiment.py`
 (Tutor-Runde, Provider-Abgleich, Ergebnistabellen) und
-`evaluation/manual_judge.py` (Judge-Runde); das Notebook ruft nur auf.
+`evaluation/judge.py` (Judge-Runde); das Notebook ruft nur auf.
 
 Regeln: Die Arbeitsmappe ist die einzige Quelle für Kontextflags (C2) und
 Systemprompt (D2) im Workbook-Pfad; gefüllte Zellen werden ohne explizites
@@ -75,10 +75,9 @@ Funktionen bleiben über die Bibliothek (`runner.py`, `checks.py`, `report.py`,
 - Umgebung: `python -m pip install -r requirements-evaluation.txt`
   (pandas, ipywidgets, openpyxl); Start aus `code/`:
   `python -m jupyterlab evaluation/notebooks/experiment.ipynb`.
-- Offline-Tests: `tests/test_manual_experiment.py` (Bibliothek der manuellen
+- Offline-Tests: `tests/test_judge_experiment.py` (Bibliothek der manuellen
   Runde), `tests/test_experiment_notebook.py` (Notebook-Zellen mit gemocktem
-  Transport), `tests/test_server_config.py` und `tests/test_prompt_preview.py`
-  (verschobene Bibliotheksfunktionen).
+  Transport), `tests/test_judge_manual_scale.py` und `tests/test_judge_export.py`.
 - Live-Aufrufe speichern serverseitig Chats bzw. verbrauchen Provider-Budget
   (SAIA ~100 Anfragen/h); für Bulk-Läufe die CLI-Alternative
-  (`python -m evaluation manual-judge … --execute-live`) nutzen.
+  (`python -m evaluation judge … --execute-live`) nutzen.

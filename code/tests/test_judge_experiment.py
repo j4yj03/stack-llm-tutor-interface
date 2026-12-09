@@ -1,4 +1,4 @@
-"""Offline-Tests für evaluation/manual_experiment.py und die Judge-Erweiterungen.
+"""Offline-Tests für evaluation/judge_experiment.py und die Judge-Erweiterungen.
 
 Alle Workbooks werden synthetisch im Temp-Ordner erzeugt (keine Vorlage, keine
 realen Mappen). LLM- und Provider-Aufrufe sind durch Fakes ersetzt.
@@ -16,10 +16,10 @@ import pytest
 
 from app import config
 from app.schemas import ContextOptions
-from evaluation import manual_experiment as ex
-from evaluation import manual_judge
-from evaluation.manual_export import TUTOR_LLM_TITLE
-from evaluation.manual_judge import MANUAL_JUDGE_RULE_ID
+from evaluation import judge_experiment as ex
+from evaluation import judge
+from evaluation.judge_export import TUTOR_LLM_TITLE
+from evaluation.judge import MANUAL_SCALE_RULE_ID
 
 REPO_CODE = Path(__file__).resolve().parents[1]
 TASK = REPO_CODE / "tasks" / "ableitung_kettenregel_cos_002.json"
@@ -444,7 +444,7 @@ def test_extra_rules_appear_in_stage_column_only_for_their_level(runs_root, temp
 
 
 # --------------------------------------------------------------------------
-# Judge (Erweiterungen in manual_judge.py)
+# Judge (Erweiterungen in judge.py)
 # --------------------------------------------------------------------------
 
 def _policy():
@@ -453,7 +453,7 @@ def _policy():
 
 JUDGE_CONFIG = {
     "config_sha256": "abc",
-    "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+    "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
     "judge_model": "judge-alias",
     "judge_parameters": {"max_tokens": 3000},
     "configuration": {
@@ -474,7 +474,7 @@ def judge_transport(posts, config_body=None, judge_alias="judge-alias"):
             "manual_judgement": {"bewertung": 4, "begruendung": "Begruendung"},
             "judge_model": judge_alias,
             "config_sha256": (config_body or JUDGE_CONFIG)["config_sha256"],
-            "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+            "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
             "prompt_messages": [{"role": "system", "content": "JUDGE"}, {"role": "user", "content": "U"}],
         }, None, ""
     return transport
@@ -491,10 +491,10 @@ def test_judge_payload_default_is_unchanged_and_new_fields_are_optional():
     target = {"sheet": "R01", "level": 0, "question_text": "q", "student_answer": "a", "hint": "h",
               "context_options": {"include_question_text": True}}
     reference = {"reference_answer": "r", "equivalent_forms": []}
-    payload = manual_judge.build_manual_judge_payload(target, {"name": "n"}, reference, None, None)
+    payload = judge.build_judge_payload(target, {"name": "n"}, reference, None, None)
     assert payload["generator_rule_settings"] is None
     assert "judge_model" not in payload
-    with_new = manual_judge.build_manual_judge_payload(
+    with_new = judge.build_judge_payload(
         target, {"name": "n"}, reference, None, None,
         generator_rule_settings={"diagnosis_mode": "provided"}, judge_model="judge-x",
     )
@@ -549,7 +549,7 @@ def test_judge_rejects_low_max_tokens_before_any_write(runs_root, template):
     before = hashlib.sha256(workbook_path.read_bytes()).hexdigest()
     low = dict(JUDGE_CONFIG, judge_parameters={"max_tokens": 1200})
     posts = []
-    with pytest.raises(manual_judge.ManualJudgeError, match="I-15"):
+    with pytest.raises(judge.JudgeError, match="I-15"):
         ex.run_judge_round(directory, base_url="http://judge.test", execute_live=True,
                            judge_model="judge-alias", transport=judge_transport(posts, low))
     assert posts == []
@@ -564,7 +564,7 @@ def test_judge_drift_blocks_before_any_write(runs_root, template):
     ex.write_manifest(directory, manifest)
     _prefill_hints(directory / "workbook.xlsx", {("R01", 7): "a"})
     posts = []
-    with pytest.raises(manual_judge.ManualJudgeError, match="Konfigurationsdrift"):
+    with pytest.raises(judge.JudgeError, match="Konfigurationsdrift"):
         ex.run_judge_round(directory, base_url="http://judge.test", execute_live=True,
                            judge_model="judge-alias", transport=judge_transport(posts))
     assert posts == []
@@ -575,7 +575,7 @@ def test_judge_without_any_model_is_refused(runs_root, template):
     directory = Path(info["directory"])
     _prefill_hints(directory / "workbook.xlsx", {("R01", 7): "a"})
     config_body = dict(JUDGE_CONFIG, judge_model=None)
-    with pytest.raises(manual_judge.ManualJudgeError, match="Kein Judge-Modell"):
+    with pytest.raises(judge.JudgeError, match="Kein Judge-Modell"):
         ex.run_judge_round(directory, base_url="http://judge.test", execute_live=True,
                            judge_model="", transport=judge_transport([], config_body))
 
@@ -647,7 +647,7 @@ def test_tutor_round_log_rows_carry_timestamps(runs_root, template):
 
 
 def _write_judge_csv(directory, entries):
-    from evaluation.manual_judge import JUDGE_LOG_COLUMNS
+    from evaluation.judge import JUDGE_LOG_COLUMNS
 
     with (directory / "judge_log.csv").open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle, delimiter=";")

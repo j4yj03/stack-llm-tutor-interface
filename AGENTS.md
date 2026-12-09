@@ -120,11 +120,10 @@ stack-llm-tutor-interface/
 │   │   ├── report.py
 │   │   ├── task_cases.py
 │   │   ├── real_cases.py
-│   │   ├── manual_export.py
-│   │   ├── manual_experiment.py    # Experimentordner, Tutor-/Judge-Runde, Ergebnisse
-│   │   ├── manual_judge.py
+│   │   ├── judge_export.py
+│   │   ├── judge_experiment.py     # Experimentordner, Tutor-/Judge-Runde, Ergebnisse
 │   │   ├── extract_summary.py
-│   │   ├── judge.py
+│   │   ├── judge.py                # rubric-1.0 + manuelle Skala (zusammengeführt)
 │   │   ├── __main__.py
 │   │   ├── data/                   # cases JSONL and context profiles
 │   │   ├── experiments/            # explicit conditions; older protocol-1 presets
@@ -234,7 +233,7 @@ POST /api/tutor/{chat_id}/message
 GET  /api/tutor/{chat_id}/history
 GET  /api/evaluation/config     # opt-in, authenticated, no provider operation
 POST /api/evaluation/judge      # opt-in, authenticated second-model review
-POST /api/evaluation/manual-judge  # opt-in, authenticated manual-scale (0-5) review
+POST /api/evaluation/judge       # opt-in, authenticated judge (rubric + manual scale)
 ```
 
 Do not remove or rename these routes without updating tests, documentation, templates, and Moodle integration.
@@ -503,8 +502,14 @@ success; user questions may already be stored on failure. Baseline never advance
 
 ### `app/evaluation_api.py`
 
-`GET /api/evaluation/config`, `POST /api/evaluation/judge` and
-`POST /api/evaluation/manual-judge` are disabled by default (404). Enabled
+`GET /api/evaluation/config` and `POST /api/evaluation/judge` are disabled by
+default (404). Migration (judge consolidation, 2026-12-09): the former
+`POST /api/evaluation/manual-judge` route was merged into
+`POST /api/evaluation/judge` — one request model with the required field
+`rubric` ("judge-rubric-1.0-v2" or "manual-judge-1.1"), one prompt builder in
+`app/prompt_builder.py` and one response shape per rubric; the old route is
+gone (404). Rubric-ID strings, the `manual_judge_rule_id` config key and the
+`manual_judgement` response key are unchanged identities. Enabled
 routes require `X-Evaluation-Token`, checked against the server
 evaluation credential (`EVALUATION_LLM_API_KEY`, otherwise `TUTOR_LLM_API_KEY`
 as the same fallback the judge uses); missing/wrong credentials give 401. The
@@ -536,16 +541,15 @@ No chat creation or DB mutation in the judge router. Tooling requires a judge
 alias different from every saved generator alias; alias difference is not proof
 of independent weights. Keep human and judge ratings/artifacts separate.
 
-`POST /api/evaluation/manual-judge` is a separate, clearly labeled manual-scale
-rubric (`manual-judge-1.1`; the 1.0 logs cover the intermediate 2026-12-08
+The same route serves the clearly labeled manual-scale rubric
+(`rubric="manual-judge-1.1"`; the 1.0 logs cover the intermediate 2026-12-08
 morning rubric, the current text is the explicit rule scale) for the manual
 review workbook: same auth and judge-model gating, but the output is exactly
 `{"bewertung": 0..5, "begruendung": string}` per the manual round convention
 (anchors documented in `docs/eval/auswertung_erstantworten_AZ.md`). The route
 itself still cannot know the saved generator alias; the client
-(`evaluation/manual_judge.py`) enforces a judge alias different from the sheet's
-saved "Tutor LLM" alias (E2), fail-fast before dispatch and again on the
-observed response alias (`alias_conflict` log record, no rating written).
+(`evaluation/judge.py`, merged manual-scale flow) enforces a judge alias
+different from the sheet's
 Alias difference is not proof of independent weights. It is a calibration
 artifact: never a rubric-1.0 rating, never pooled with human 0-5 values, never
 imported into `ratings.jsonl` or research reports.
@@ -1027,12 +1031,11 @@ chats on the server, so use an isolated Tutor instance with its own database.
 | `report.py` | Neutral human review CSV, validated rating import, condition/phase/turn-aware reports and `compare_runs` |
 | `task_cases.py` | Offline case derivation from explicit authored task examples, never STACK/PRT evidence |
 | `real_cases.py` | Offline import of real authorized exam attempts (response_origin `real_attempt`, actual STACK scores, reference stays `pending`; hypotheses live only in `evaluation_only`/display artifacts, never in tutor payloads) |
-| `manual_export.py` | Offline XLSX review-workbook generator in the AZ layout, observed context/system prompt copied from a template workbook, CAS notation from the export; level-row headers B "Hilfestufen Promt", C "LLM Tutor Antwort", D "Token (geschätzt)", E/F ratings; adds per-sheet model-identity headers E1/E2 (tutor `TUTOR_LLM_MODEL`), the system-prompt title D1 "Tutor LLM Systempromt" plus the uniform titles F1 "Judge LLM", G1 "Judge LLM Systempromt", H1 "Judge LLM Userpromt"; the judge alias (F2) is deliberately NOT written at build time — it belongs per sheet to the judge run; legacy titles ("Evaluations LLM", "Evaluations Systempromt", "Judge Systempromt", "Judge Userpromt") are renamed on the next run |
-| `manual_experiment.py` | Konsolidiertes manuelles Experiment (`experiment.ipynb`): `EXPERIMENT_ID`-Ordner `runs/manual/<ID>/` mit Kopie der Vorlage (`workbook.xlsx`, Vorlage nie beschrieben), Manifest `experiment.json` (`manual-experiment-1`, Identitäts- und Konfigurationsdrift-Prüfung), strikte Standardkontext-/Konsistenzprüfung, `normalize_template` (Trockenlauf, Schreiben nur ausdrücklich), Tutor-Runde über injizierbaren Transport (429/Transport/3 Fehler in Folge brechen ab; E2 nur bei gleichem Modell; `tutor_responses.jsonl`; ein Backup je Sitzung), Provider-Abgleich mit zwei separat steuerbaren Schaltern direkt nach Tutor- bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`, `TRANSFER_PROVIDER_USAGE_JUDGE`); der Tutor-Abgleich überschreibt Spalte D mit gemessenen Tokens und EUR (nur bei passendem Antworthash), der Judge-Abgleich schreibt nur CSV (`provider_usage_log.csv`); Fehler brechen den Batch nicht ab, Judge-Wrapper, Ergebnistabellen (Human und Judge getrennt, fehlende Werte als NaN). Keine direkten Provider-Aufrufe, kein `app.main`, keine Datenbank. |
-| `manual_judge.py` | Manual-scale (0-5 + reason) LLM rating of the review workbook through the protected `manual-judge` route; offline plan/headers only, live gated by `--execute-live` and the client token; requires `manual-judge-1.1` from the server and enforces a judge alias different from the sheet's saved "Tutor LLM" alias (E2; fail-fast preflight and `alias_conflict` log record on the observed response alias); ensures the tutor/titles headers idempotently (tutor alias live from the protected configuration), writes the judge alias (F2 "Judge LLM") PER SHEET from the observed response — never for all sheets at once, because one workbook may contain several judge models; writes the judge system prompt to G2 ("Judge LLM Systempromt") and the user part of the judge prompt to H2 ("Judge LLM Userpromt", first rated row of the sheet, filled H2 stays) and records `server_detail` for HTTP error responses; the former per-row prompt column I ("LLM Promt") is no longer written and is removed from legacy workbooks on the next run; rating headers G6/H6 are "Judge LLM Bewertung"/"Judge LLM Begründung" (legacy "LLM Bewertung"/"LLM Begründung" renamed on the next run) |
-| `judge.py` | Offline judge preparation, independent live gate, separate model ratings/reports and optional human disagreements |
+| `judge_export.py` | Offline XLSX review-workbook generator in the AZ layout, observed context/system prompt copied from a template workbook, CAS notation from the export; level-row headers B "Hilfestufen Promt", C "LLM Tutor Antwort", D "Token (geschätzt)", E/F ratings; adds per-sheet model-identity headers E1/E2 (tutor `TUTOR_LLM_MODEL`), the system-prompt title D1 "Tutor LLM Systempromt" plus the uniform titles F1 "Judge LLM", G1 "Judge LLM Systempromt", H1 "Judge LLM Userpromt"; the judge alias (F2) is deliberately NOT written at build time — it belongs per sheet to the judge run; legacy titles ("Evaluations LLM", "Evaluations Systempromt", "Judge Systempromt", "Judge Userpromt") are renamed on the next run |
+| `judge_experiment.py` | Konsolidiertes manuelles Experiment (`experiment.ipynb`): `EXPERIMENT_ID`-Ordner `runs/manual/<ID>/` mit Kopie der Vorlage (`workbook.xlsx`, Vorlage nie beschrieben), Manifest `experiment.json` (`manual-experiment-1`, Identitäts- und Konfigurationsdrift-Prüfung), strikte Standardkontext-/Konsistenzprüfung, `normalize_template` (Trockenlauf, Schreiben nur ausdrücklich), Tutor-Runde über injizierbaren Transport (429/Transport/3 Fehler in Folge brechen ab; E2 nur bei gleichem Modell; `tutor_responses.jsonl`; ein Backup je Sitzung), Provider-Abgleich mit zwei separat steuerbaren Schaltern direkt nach Tutor- bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`, `TRANSFER_PROVIDER_USAGE_JUDGE`); der Tutor-Abgleich überschreibt Spalte D mit gemessenen Tokens und EUR (nur bei passendem Antworthash), der Judge-Abgleich schreibt nur CSV (`provider_usage_log.csv`); Fehler brechen den Batch nicht ab, Judge-Wrapper, Ergebnistabellen (Human und Judge getrennt, fehlende Werte als NaN). Keine direkten Provider-Aufrufe, kein `app.main`, keine Datenbank. |
+| `judge.py` | Merged judge module (2026-12-09): rubric-1.0 preparation/execution/summaries (protocol-2) plus the manual-scale 0-5 flow (`run_judge`, `read_judge_targets`, `build_judge_payload`), one shared transport and `JudgeError`/`JudgeRunError`. Manual-scale detail: rating of the review workbook through the protected `/api/evaluation/judge` route with `rubric="manual-judge-1.1"`; offline plan/headers only, live gated by `--execute-live` and the client token; requires the manual-scale rubric from the server and enforces a judge alias different from the sheet's saved "Tutor LLM" alias (E2; fail-fast preflight and `alias_conflict` log record on the observed response alias); ensures the tutor/titles headers idempotently, writes the judge alias (F2 "Judge LLM") PER SHEET from the observed response (one workbook may contain several judge models); writes the judge system prompt to G2 and the user part of the judge prompt to H2 (first rated row, filled H2 stays) and records `server_detail` for HTTP errors; the former per-row prompt column I ("LLM Promt") is removed from legacy workbooks on the next run; rating headers G6/H6 are "Judge LLM Bewertung"/"Judge LLM Begründung" (legacy titles renamed on the next run) |
 | `extract_summary.py` | Offline extraction of the computed values (no formulas, `data_only=True`) from the `Übersicht` sheet of a review workbook into `<workbook>_summary.xlsx`; keeps basic formatting and column widths; used for the blinded human re-rating of the real round, where the judge columns are hidden with white font (white font survives the copy); Windows helper `docs/eval/manuell_erstantworten/extract_summary.bat`; the `Übersicht` columns J–R themselves are user-managed `INDIRECT` formulas referencing the Rxx sheets and are never written by code |
-| `__main__.py` | CLI: `cases-from-tasks`, `cases-from-export`, `manual-export`, `manual-judge`, `validate`, `plan`, `run`, `check`, `review-export`, `review-import`, `report`; no judge subcommands |
+| `__main__.py` | CLI: `cases-from-tasks`, `cases-from-export`, `judge-export`, `judge`, `validate`, `plan`, `run`, `check`, `review-export`, `review-import`, `report`; no judge subcommands |
 
 #### Cases and research readiness
 
@@ -1508,9 +1511,9 @@ tests/
 ├── test_evaluation_corpus.py
 ├── test_task_cases.py
 ├── test_evaluation_real_cases.py
-├── test_evaluation_manual_export.py
-├── test_manual_experiment.py
-├── test_evaluation_manual_judge.py
+├── test_judge_export.py
+├── test_judge_experiment.py
+├── test_judge_manual_scale.py
 ├── test_evaluation_conditions.py
 ├── test_evaluation_runner.py
 ├── test_evaluation_checks.py
@@ -1997,8 +2000,8 @@ Run the offline evaluation/notebook tests:
 ```bash
 python -m pytest tests/test_tutor_rules.py tests/test_task_cases.py \
     tests/test_runtime_config.py tests/test_evaluation_corpus.py \
-    tests/test_evaluation_real_cases.py tests/test_evaluation_manual_export.py \
-    tests/test_manual_experiment.py tests/test_experiment_notebook.py \
+    tests/test_evaluation_real_cases.py tests/test_judge_export.py \
+    tests/test_judge_experiment.py tests/test_experiment_notebook.py \
     tests/test_evaluation_conditions.py tests/test_evaluation_runner.py \
     tests/test_evaluation_checks.py tests/test_evaluation_report.py \
     tests/test_evaluation_judge.py tests/test_server_config.py \
@@ -2028,7 +2031,7 @@ presets are offline-valid pilot plans, not completed empirical studies.
 For real authorized exam attempts, offline
 `cases-from-export --export <klausur-json> --task <task-json> --function "f(x)=..."`
 records actual STACK scores with `real_attempt` provenance (reference stays
-`pending`), and `manual-export --cases <jsonl> --output <xlsx>` generates the
+`pending`), and `judge-export --cases <jsonl> --output <xlsx>` generates the
 manual review workbook in the AZ layout; see `code/evaluation/README.md`.
 
 The plan command requires a new empty run directory. A planned run never

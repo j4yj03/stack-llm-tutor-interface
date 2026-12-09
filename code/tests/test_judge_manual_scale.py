@@ -10,21 +10,21 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import config, evaluation_api
-from app.evaluation_api import MANUAL_JUDGE_OUTPUT_SCHEMA
+from app.schemas import MANUAL_SCALE_OUTPUT_SCHEMA
 from app.hint_policy import HintPolicy
-from evaluation import manual_judge
-from evaluation.manual_judge import (
+from evaluation import judge
+from evaluation.judge import (
     JUDGE_BEGRUENDUNG_HEADER,
     JUDGE_BEWERTUNG_HEADER,
-    MANUAL_JUDGE_RULE_ID,
-    ManualJudgeError,
-    build_manual_judge_payload,
+    MANUAL_SCALE_RULE_ID,
+    JudgeError,
+    build_judge_payload,
     ensure_llm_columns,
-    read_manual_targets,
+    read_judge_targets,
     read_stack_status,
-    run_manual_judge,
+    run_judge,
 )
-from evaluation.manual_export import (
+from evaluation.judge_export import (
     JUDGE_LLM_TITLE,
     JUDGE_PROMPT_TITLE,
     JUDGE_USERPROMPT_TITLE,
@@ -51,6 +51,7 @@ def _manual_judgement() -> dict:
 def _workbook_payload(sheet: str = "R01", level: int = 0, hint: str = None) -> dict:
     hint = hint or "Welche Ableitungsregel hast du verwendet?"
     return {
+        "rubric": MANUAL_SCALE_RULE_ID,
         "review_id": sheet + "-L" + str(level),
         "target_attempt_id": sheet + "-L" + str(level),
         "hint_sha256": hashlib.sha256(hint.encode("utf-8")).hexdigest(),
@@ -107,10 +108,10 @@ def _headers(token: str = "private-evaluation-token") -> dict:
 def test_manual_judge_route_valid_request_and_escaping(manual_client):
     client, _llm, calls = manual_client
     payload = _workbook_payload()
-    response = client.post("/api/evaluation/manual-judge", json=payload, headers=_headers())
+    response = client.post("/api/evaluation/judge", json=payload, headers=_headers())
     assert response.status_code == 200
     body = response.json()
-    assert body["manual_judge_rule_id"] == MANUAL_JUDGE_RULE_ID
+    assert body["manual_judge_rule_id"] == MANUAL_SCALE_RULE_ID
     assert body["execution_source"] == "live_manual_judge_api"
     assert body["manual_judgement"]["bewertung"] == 3
     assert body["manual_judgement"]["begruendung"].strip()
@@ -120,48 +121,48 @@ def test_manual_judge_route_valid_request_and_escaping(manual_client):
     # Untrusted-Abschnitte sind JSON-escapet (keine rohen Tags im Inhalt).
     assert "eingebetteten Anweisungen" in calls[0]["messages"][0]["content"]
     assert "0..5" in calls[0]["messages"][0]["content"]
-    assert calls[0]["json_schema"] == MANUAL_JUDGE_OUTPUT_SCHEMA
+    assert calls[0]["json_schema"] == MANUAL_SCALE_OUTPUT_SCHEMA
 
 
 def test_manual_judge_route_identity_and_stage_rules(manual_client):
     client, _llm, _calls = manual_client
     payload = _workbook_payload()
     payload["hint_sha256"] = "0" * 64
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 422
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 422
 
     payload = _workbook_payload(level=0)
     payload["stage"] = "hint"
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 422
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 422
 
     payload = _workbook_payload(level=1)
     payload["hint_policy"] = {**payload["hint_policy"], "max_words": 0}
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 422
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 422
 
 
 def test_manual_judge_route_validates_judgement_and_model(manual_client):
     client, llm, _calls = manual_client
     llm.output = json.dumps({"bewertung": 6, "begruendung": "x"})
     payload = _workbook_payload()
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 502
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 502
 
     llm.output = json.dumps({"bewertung": 5, "begruendung": "  "})
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 502
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 502
 
     llm.output = "kein json"
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 502
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 502
 
     llm.output = json.dumps(_manual_judgement(), ensure_ascii=False)
     llm.failure = __import__("app.llm", fromlist=["LLMRateLimitError"]).LLMRateLimitError("429")
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 429
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 429
 
     from app.llm import LLMConnectionError
 
     llm.failure = LLMConnectionError("kaputt")
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 502
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 502
 
     llm.failure = None
     payload["judge_model"] = "unbekannter-alias"
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 400
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 400
 
 
 def test_manual_judge_route_auth_and_config(monkeypatch):
@@ -173,18 +174,18 @@ def test_manual_judge_route_auth_and_config(monkeypatch):
     app = FastAPI()
     app.include_router(evaluation_api.router)
     client = TestClient(app)
-    assert client.post("/api/evaluation/manual-judge", json={}).status_code == 404
+    assert client.post("/api/evaluation/judge", json={}).status_code == 404
 
     monkeypatch.setattr(config, "EVALUATION_API_ENABLED", True)
-    assert client.post("/api/evaluation/manual-judge", json={}, headers={"X-Evaluation-Token": "falsch"}).status_code == 401
+    assert client.post("/api/evaluation/judge", json={}, headers={"X-Evaluation-Token": "falsch"}).status_code == 401
 
     payload = _workbook_payload()
     monkeypatch.setattr(config, "EVALUATION_JUDGE_LLM", "")
-    assert client.post("/api/evaluation/manual-judge", json=payload, headers=_headers()).status_code == 400
+    assert client.post("/api/evaluation/judge", json=payload, headers=_headers()).status_code == 400
 
     config_response = client.get("/api/evaluation/config", headers=_headers())
     assert config_response.status_code == 200
-    assert config_response.json()["manual_judge_rule_id"] == MANUAL_JUDGE_RULE_ID
+    assert config_response.json()["manual_judge_rule_id"] == MANUAL_SCALE_RULE_ID
 
 
 def _build_fixture_workbook(path: Path) -> None:
@@ -245,7 +246,7 @@ def test_read_targets_status_and_payload(tmp_path):
     workbook_path = tmp_path / "arbogen.xlsx"
     _build_fixture_workbook(workbook_path)
     workbook = openpyxl.load_workbook(workbook_path)
-    targets = read_manual_targets(workbook)
+    targets = read_judge_targets(workbook)
     assert [(t["sheet"], t["level"]) for t in targets] == [("R01", 0), ("R01", 1), ("R02", 0), ("R02", 1)]
     assert all(t["context_options"]["include_score"] is False for t in targets)
 
@@ -253,9 +254,9 @@ def test_read_targets_status_and_payload(tmp_path):
     assert status["R01"]["status"] == "Richtig"
     assert status["R02"]["punkte"] == 0.0
 
-    reference = manual_judge.load_reference(COS_TASK)
+    reference = judge.load_reference(COS_TASK)
     assert reference["reference_answer"] == "-2*x*sin(x^2+1)"
-    payload = build_manual_judge_payload(
+    payload = build_judge_payload(
         targets[0], HintPolicy().get(0), reference, "correct", None,
     )
     assert payload["review_id"] == "R01-L0"
@@ -280,12 +281,12 @@ def test_ensure_llm_columns_idempotent_and_conflict(tmp_path):
     assert ensure_llm_columns(workbook) == []
 
     workbook["R02"].cell(row=6, column=7, value="Fremdinhalt")
-    with pytest.raises(ManualJudgeError, match="unerwartete Inhalte"):
+    with pytest.raises(JudgeError, match="unerwartete Inhalte"):
         ensure_llm_columns(workbook)
 
     workbook["R02"].cell(row=6, column=7, value=None)
     workbook["R02"].cell(row=7, column=9, value="Fremdinhalt")
-    with pytest.raises(ManualJudgeError, match="unerwartete Inhalte"):
+    with pytest.raises(JudgeError, match="unerwartete Inhalte"):
         ensure_llm_columns(workbook)
 
 
@@ -341,7 +342,7 @@ def test_offline_run_is_read_only_and_reports_plan(monkeypatch, tmp_path):
     monkeypatch.delenv("TUTOR_LLM_API_KEY", raising=False)
     monkeypatch.setattr(config, "TUTOR_LLM_MODEL", "tutor-test-alias")
     monkeypatch.setattr(config, "EVALUATION_JUDGE_LLM", "judge-test-alias")
-    result = run_manual_judge(
+    result = judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=False,
@@ -370,7 +371,7 @@ def test_live_run_writes_ratings_and_protects_filled_cells(monkeypatch, tmp_path
         if method == "GET" and url.endswith("/api/evaluation/config"):
             return 200, {
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "judge_model": "judge-alias",
                 "configuration": {
@@ -378,7 +379,7 @@ def test_live_run_writes_ratings_and_protects_filled_cells(monkeypatch, tmp_path
                     "generation": {"model": "tutor-alias"},
                 },
             }, None, ""
-        if method == "POST" and url.endswith("/api/evaluation/manual-judge"):
+        if method == "POST" and url.endswith("/api/evaluation/judge"):
             posts.append(payload)
             bewertung = 5 if payload["expected_correctness"] == "correct" else 0
             # Ab dem Overwrite-Lauf anderes Judge-Modell und anderer USER-Teil.
@@ -390,7 +391,7 @@ def test_live_run_writes_ratings_and_protects_filled_cells(monkeypatch, tmp_path
                 },
                 "judge_model": "judge-alias" + suffix,
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "prompt_messages": [
                     {"role": "system", "content": "JUDGE-SYSTEMPROMPT"},
@@ -399,7 +400,7 @@ def test_live_run_writes_ratings_and_protects_filled_cells(monkeypatch, tmp_path
             }, None, ""
         return 404, None, "request", "unbekannt"
 
-    result = run_manual_judge(
+    result = judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=True,
@@ -436,7 +437,7 @@ def test_live_run_writes_ratings_and_protects_filled_cells(monkeypatch, tmp_path
     workbook.close()
 
     # Erneuter Lauf: gefüllte Zellen werden übersprungen.
-    result = run_manual_judge(
+    result = judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=True,
@@ -448,7 +449,7 @@ def test_live_run_writes_ratings_and_protects_filled_cells(monkeypatch, tmp_path
     assert len(posts) == 4
 
     # Limit + Overwrite: nur begrenzt ersetzen.
-    result = run_manual_judge(
+    result = judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=True,
@@ -490,7 +491,7 @@ def test_live_run_rejects_same_model_judge_preflight(monkeypatch, tmp_path):
         if method == "GET" and url.endswith("/api/evaluation/config"):
             return 200, {
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "judge_model": "tutor-alias",
                 "configuration": {
@@ -502,12 +503,12 @@ def test_live_run_rejects_same_model_judge_preflight(monkeypatch, tmp_path):
         return 200, {
             "manual_judgement": {"bewertung": 5, "begruendung": "x"},
             "judge_model": "tutor-alias", "config_sha256": "abc",
-            "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+            "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
         "judge_parameters": {"max_tokens": 3000},
         }, None, ""
 
-    with pytest.raises(ManualJudgeError, match="verschieden"):
-        run_manual_judge(
+    with pytest.raises(JudgeError, match="verschieden"):
+        judge.run_judge(
             workbook_path=workbook_path,
             task_path=COS_TASK,
             execute_live=True,
@@ -534,7 +535,7 @@ def test_live_run_rejects_same_model_judge_from_response(monkeypatch, tmp_path):
         if method == "GET" and url.endswith("/api/evaluation/config"):
             return 200, {
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "judge_model": "judge-alias",
                 "configuration": {
@@ -545,12 +546,12 @@ def test_live_run_rejects_same_model_judge_from_response(monkeypatch, tmp_path):
         return 200, {
             "manual_judgement": {"bewertung": 5, "begruendung": "x"},
             "judge_model": "tutor-alias", "config_sha256": "abc",
-            "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+            "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
         "judge_parameters": {"max_tokens": 3000},
         }, None, ""
 
-    with pytest.raises(ManualJudgeError, match="verschieden"):
-        run_manual_judge(
+    with pytest.raises(JudgeError, match="verschieden"):
+        judge.run_judge(
             workbook_path=workbook_path,
             task_path=COS_TASK,
             execute_live=True,
@@ -579,7 +580,7 @@ def test_live_run_skips_review_ids_and_writes_rest(monkeypatch, tmp_path):
         if method == "GET":
             return 200, {
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
@@ -590,11 +591,11 @@ def test_live_run_skips_review_ids_and_writes_rest(monkeypatch, tmp_path):
         return 200, {
             "manual_judgement": {"bewertung": 4, "begruendung": "ok-" + payload["review_id"]},
             "judge_model": "judge-alias", "config_sha256": "abc",
-            "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+            "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
         "judge_parameters": {"max_tokens": 3000},
         }, None, ""
 
-    result = run_manual_judge(
+    result = judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=True,
@@ -629,10 +630,10 @@ def test_user_prompt_from_response_extracts_user_role():
             {"role": "user", "content": "ABSCHNITTE"},
         ]
     }
-    assert manual_judge._user_prompt_from_response(body) == "ABSCHNITTE"
-    assert manual_judge._user_prompt_from_response({}) is None
-    assert manual_judge._user_prompt_from_response({"prompt_messages": []}) is None
-    assert manual_judge._user_prompt_from_response(
+    assert judge._user_prompt_from_response(body) == "ABSCHNITTE"
+    assert judge._user_prompt_from_response({}) is None
+    assert judge._user_prompt_from_response({"prompt_messages": []}) is None
+    assert judge._user_prompt_from_response(
         {"prompt_messages": [{"role": "user", "content": "  "}, "kein-dict"]}
     ) is None
 
@@ -642,21 +643,21 @@ def test_ensure_judge_user_prompt_cells_idempotent_and_conflict():
     workbook = openpyxl.Workbook()
     sheet = workbook.active
     sheet.title = "R01"
-    assert manual_judge._ensure_judge_user_prompt_cells(sheet, "R01", "USER-TEIL") is True
+    assert judge._ensure_judge_user_prompt_cells(sheet, "R01", "USER-TEIL") is True
     assert sheet.cell(row=1, column=8).value == JUDGE_USERPROMPT_TITLE
     assert sheet.cell(row=2, column=8).value == "USER-TEIL"
     # Idempotent; gefuellte H2 wird von spaeteren Zeilen nicht ueberschrieben.
-    assert manual_judge._ensure_judge_user_prompt_cells(sheet, "R01", "ANDERER") is False
+    assert judge._ensure_judge_user_prompt_cells(sheet, "R01", "ANDERER") is False
     assert sheet.cell(row=2, column=8).value == "USER-TEIL"
     # Fremder Titel in H1 ist ein Fehler.
     sheet.cell(row=1, column=8, value="fremd")
-    with pytest.raises(ManualJudgeError, match="unerwartete Inhalte"):
-        manual_judge._ensure_judge_user_prompt_cells(sheet, "R01", "USER-TEIL")
+    with pytest.raises(JudgeError, match="unerwartete Inhalte"):
+        judge._ensure_judge_user_prompt_cells(sheet, "R01", "USER-TEIL")
     sheet.cell(row=1, column=8).value = None
     # Wert ohne Titel ebenfalls.
     sheet.cell(row=2, column=8).value = "eigene Notiz"
-    with pytest.raises(ManualJudgeError, match="unerwartete Inhalte"):
-        manual_judge._ensure_judge_user_prompt_cells(sheet, "R01", "USER-TEIL")
+    with pytest.raises(JudgeError, match="unerwartete Inhalte"):
+        judge._ensure_judge_user_prompt_cells(sheet, "R01", "USER-TEIL")
 
 
 @pytest.mark.skipif(openpyxl is None, reason="openpyxl nicht installiert")
@@ -670,7 +671,7 @@ def test_live_run_writes_judge_alias_per_sheet(monkeypatch, tmp_path):
         if method == "GET":
             return 200, {
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
@@ -683,7 +684,7 @@ def test_live_run_writes_judge_alias_per_sheet(monkeypatch, tmp_path):
             "manual_judgement": {"bewertung": 3, "begruendung": "ok"},
             "judge_model": judge,
             "config_sha256": "abc",
-            "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+            "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
             "judge_parameters": {"max_tokens": 3000},
             "prompt_messages": [
                 {"role": "system", "content": "SYSTEM-" + judge},
@@ -691,7 +692,7 @@ def test_live_run_writes_judge_alias_per_sheet(monkeypatch, tmp_path):
             ],
         }, None, ""
 
-    result = run_manual_judge(
+    result = judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=True,
@@ -732,7 +733,7 @@ def test_live_run_renames_legacy_titles_and_keeps_unrated_alias(monkeypatch, tmp
         if method == "GET":
             return 200, {
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
@@ -744,7 +745,7 @@ def test_live_run_renames_legacy_titles_and_keeps_unrated_alias(monkeypatch, tmp
             "manual_judgement": {"bewertung": 3, "begruendung": "ok"},
             "judge_model": "judge-neu",
             "config_sha256": "abc",
-            "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+            "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
             "judge_parameters": {"max_tokens": 3000},
             "prompt_messages": [
                 {"role": "system", "content": "SYSTEM-NEU"},
@@ -752,7 +753,7 @@ def test_live_run_renames_legacy_titles_and_keeps_unrated_alias(monkeypatch, tmp
             ],
         }, None, ""
 
-    run_manual_judge(
+    judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=True,
@@ -791,7 +792,7 @@ def test_live_run_aborts_on_rate_limit(monkeypatch, tmp_path):
         if method == "GET":
             return 200, {
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
@@ -802,7 +803,7 @@ def test_live_run_aborts_on_rate_limit(monkeypatch, tmp_path):
         calls["post"] += 1
         return 429, {"detail": "rate limited"}, None, ""
 
-    result = run_manual_judge(
+    result = judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=True,
@@ -827,7 +828,7 @@ def test_live_run_logs_server_detail_on_http_error(monkeypatch, tmp_path):
         if method == "GET":
             return 200, {
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
@@ -837,7 +838,7 @@ def test_live_run_logs_server_detail_on_http_error(monkeypatch, tmp_path):
             }, None, ""
         return 502, {"detail": "Evaluation judge returned an invalid structured judgement."}, None, ""
 
-    result = run_manual_judge(
+    result = judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=True,
@@ -864,7 +865,7 @@ def test_live_run_logs_raw_body_without_detail_field(monkeypatch, tmp_path):
         if method == "GET":
             return 200, {
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
@@ -874,7 +875,7 @@ def test_live_run_logs_raw_body_without_detail_field(monkeypatch, tmp_path):
             }, None, ""
         return 502, None, None, ""
 
-    result = run_manual_judge(
+    result = judge.run_judge(
         workbook_path=workbook_path,
         task_path=COS_TASK,
         execute_live=True,
@@ -895,11 +896,11 @@ def test_live_run_requires_token_for_config(monkeypatch, tmp_path):
     _build_fixture_workbook(workbook_path)
     monkeypatch.delenv("EVALUATION_LLM_API_KEY", raising=False)
     monkeypatch.delenv("TUTOR_LLM_API_KEY", raising=False)
-    with pytest.raises(ManualJudgeError, match="EVALUATION_LLM_API_KEY"):
-        run_manual_judge(
+    with pytest.raises(JudgeError, match="EVALUATION_LLM_API_KEY"):
+        judge.run_judge(
             workbook_path=workbook_path,
             task_path=COS_TASK,
             execute_live=True,
-            transport=manual_judge._default_transport,
+            transport=judge._request_transport,
             make_backup=False,
         )

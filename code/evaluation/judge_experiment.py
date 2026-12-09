@@ -7,8 +7,8 @@ write=True)` ausdruecklich ausgefuehrt wird.
 
 Grenzen dieses Moduls:
 - keine direkten Provider-Aufrufe; Tutor-Antworten kommen von `POST /api/tutor/start`,
-  Bewertungen von der geschuetzten Route `/api/evaluation/manual-judge` (ueber
-  `evaluation.manual_judge`);
+  Bewertungen von der geschuetzten Route `/api/evaluation/judge` mit der Rubrik
+  der manuellen Skala (ueber `evaluation.judge`);
 - kein Import von `app.main`, keine Datenbank, kein LLM-Client;
 - Live-Aufrufe nur mit `execute_live=True` (das Notebook setzt es nach dem Gate);
 - Human- und Judge-Werte bleiben getrennte Spalten (E/F bzw. G/H), nie gepoolt.
@@ -29,14 +29,14 @@ import openpyxl
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
-from evaluation.manual_export import ensure_tutor_llm_headers
-from evaluation.manual_judge import (
-    MANUAL_JUDGE_RULE_ID,
-    ManualJudgeError,
-    _default_transport,
+from evaluation.judge_export import ensure_tutor_llm_headers
+from evaluation.judge import (
+    MANUAL_SCALE_RULE_ID,
+    JudgeError,
+    _request_transport,
     _parse_context_flags,
     read_stack_status,
-    run_manual_judge,
+    run_judge,
 )
 from evaluation.models import PROFILE_FLAG_NAMES
 
@@ -217,7 +217,7 @@ def read_sheets(workbook) -> Dict[str, dict]:
         ws = workbook[name]
         try:
             context, context_error = _parse_context_flags(ws.cell(row=2, column=3).value), None
-        except ManualJudgeError as error:
+        except JudgeError as error:
             context, context_error = None, str(error)
         answer_raw = ws.cell(row=2, column=2).value
         levels = {}
@@ -1040,7 +1040,7 @@ def run_judge_round(
     workbook_path = directory / "workbook.xlsx"
     key = _session_key(workbook_path)
     batch_start_utc = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-    result = run_manual_judge(
+    result = run_judge(
         workbook_path=workbook_path,
         task_path=Path(manifest.task.path),
         hypotheses_path=Path(manifest.hypotheses.path),
@@ -1070,7 +1070,7 @@ def run_judge_round(
 
 def preflight_judge(base_url: str, timeout: float = 30.0, transport=None) -> dict:
     """Geschützte Judge-Konfiguration lesen und prüfen (Anzeige im Notebook, keine Schreibzugriffe)."""
-    dispatch = transport or _default_transport
+    dispatch = transport or _request_transport
     status, body, _error, detail = dispatch(
         "GET", base_url.rstrip("/") + "/api/evaluation/config", None, timeout
     )

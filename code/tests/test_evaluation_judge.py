@@ -12,12 +12,13 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from app import config, evaluation_api
-from app.evaluation_api import (
+from app.schemas import (
     CHOICE_FIELDS,
     CHOICE_VALUES,
     JUDGE_OUTPUT_SCHEMA,
+    JUDGE_RULE_ID,
     LIKERT_FIELDS,
-    MANUAL_JUDGE_OUTPUT_SCHEMA,
+    MANUAL_SCALE_OUTPUT_SCHEMA,
     JudgeRatings,
     Judgement,
     ManualJudgement,
@@ -65,6 +66,7 @@ def judgement_value() -> dict:
 def judge_payload(level: int = 1, policy_mode: str = "tutor") -> dict:
     hint = "Which rule applies?"
     return {
+        "rubric": JUDGE_RULE_ID,
         "review_id": "Rneutral",
         "target_attempt_id": "attempt-0001",
         "hint_sha256": hashlib.sha256(hint.encode("utf-8")).hexdigest(),
@@ -204,10 +206,14 @@ def test_config_snapshot_reports_judge_endpoint_flag_without_url(api_client, mon
 def test_server_rubric_consistency_and_no_evaluation_imports():
     import ast
 
-    assert evaluation_api.LIKERT_FIELDS == report.LIKERT_FIELDS
-    assert evaluation_api.CHOICE_FIELDS == report.CHOICE_FIELDS
-    assert evaluation_api.JUDGE_RULE_ID == judge.JUDGE_RULE_ID
-    assert set(evaluation_api.JudgeRatings.model_fields) == set(report.LIKERT_FIELDS + report.CHOICE_FIELDS)
+    import app.schemas as schemas
+
+    assert schemas.LIKERT_FIELDS == report.LIKERT_FIELDS
+    assert schemas.CHOICE_FIELDS == report.CHOICE_FIELDS
+    assert schemas.JUDGE_RULE_ID == judge.JUDGE_RULE_ID
+    assert schemas.MANUAL_SCALE_RULE_ID == judge.MANUAL_SCALE_RULE_ID
+    assert schemas.JUDGE_RULE_ID == evaluation_api.JUDGE_RULE_ID
+    assert set(schemas.JudgeRatings.model_fields) == set(report.LIKERT_FIELDS + report.CHOICE_FIELDS)
     tree = ast.parse((CODE_DIR / "app" / "evaluation_api.py").read_text(encoding="utf-8"))
     modules = [node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
     modules.extend(alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names)
@@ -1001,17 +1007,17 @@ def test_default_transport_token_memory_tls_no_redirect_and_safe_timeout(monkeyp
         content = b"{}"
         def json(self):
             return {}
-    def request(*args, **kwargs):
+    def get(*args, **kwargs):
         observed.append((args, kwargs))
         return Response()
-    monkeypatch.setattr(requests, "request", request)
+    monkeypatch.setattr(requests, "get", get)
     assert judge._request_transport("GET", "https://tutor.test/api/evaluation/config", None, 5) == (200, {}, None, "")
     assert observed[0][1]["headers"] == {"X-Evaluation-Token": "memory-only-token"}
     assert observed[0][1]["verify"] is True
     assert observed[0][1]["allow_redirects"] is False
     def timeout(*_args, **_kwargs):
         raise requests.Timeout("memory-only-token")
-    monkeypatch.setattr(requests, "request", timeout)
+    monkeypatch.setattr(requests, "post", timeout)
     result = judge._request_transport("POST", "https://tutor.test/api/evaluation/judge", {}, 5)
     assert result[2] == "timeout"
     assert "memory-only-token" not in result[3]
@@ -1188,14 +1194,14 @@ def test_judge_output_schemas_stay_in_sync_with_models():
     assert schema["properties"]["diagnosis_match"]["enum"] == [*CHOICE_VALUES, None]
     assert schema["properties"]["justification"]["type"] == "string"
     assert schema["properties"]["evidence"]["type"] == "array"
-    manual = MANUAL_JUDGE_OUTPUT_SCHEMA
+    manual = MANUAL_SCALE_OUTPUT_SCHEMA
     assert set(manual["properties"]) == set(ManualJudgement.model_fields)
     assert manual["required"] == list(ManualJudgement.model_fields)
     assert manual["title"] == "ManualJudgement"
 
 
 def test_judge_output_schemas_use_only_supported_json_schema_features():
-    for schema in (JUDGE_OUTPUT_SCHEMA, MANUAL_JUDGE_OUTPUT_SCHEMA):
+    for schema in (JUDGE_OUTPUT_SCHEMA, MANUAL_SCALE_OUTPUT_SCHEMA):
         assert _collect_schema_violations(schema) == []
         count = [0]
 

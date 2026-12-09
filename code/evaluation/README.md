@@ -56,14 +56,13 @@ Zweitmodellratings bleiben getrennt. Konzept:
 | `report.py` | Human-Review-Export/-Import, bedingungs-/phasen-/turnbewusste Reports und `compare_runs` |
 | `task_cases.py` | Offlineableitung authored Taskbeispiele; niemals STACK-/PRT-Verifizierung |
 | `real_cases.py` | Reale Klausurversuche aus authorisiertem Export erfassen (offline); Provenance `real_attempt`, Referenz bleibt `pending` bis unabhängiger Audit |
-| `manual_export.py` | Manuelle Bewertungsarbogen (XLSX) im AZ-Layout aus einem Realkorpus erzeugen; beobachteter Kontext/Systemprompt aus der Template-Mappe |
-| `manual_judge.py` | Manuelle-Skala-Bewertung des Arbeitsbuchs (0-5 + Begründung) über die geschützte Route `manual-judge`; offline Plan/Spaltenköpfe, Live mit Token und expliziter Freigabe |
-| `judge.py` | Offline-Judgeplanung, eigener Live-Gate, getrennte Modellratings und optionale Human-Abweichungsvergleiche |
-| `__main__.py` | CLI: cases-from-tasks/cases-from-export/manual-export/manual-judge/validate/plan/run/check/review-export/review-import/report |
+| `judge_export.py` | Manuelle Bewertungsarbogen (XLSX) im AZ-Layout aus einem Realkorpus erzeugen; beobachteter Kontext/Systemprompt aus der Template-Mappe |
+| `judge.py` | Zusammengeführtes Judge-Modul: Offline-Judgeplanung, eigener Live-Gate, getrennte Modellratings und optionale Human-Abweichungsvergleiche (rubric-1.0) **plus** die manuelle Skala (0-5 + Begründung) über die geschützte Route `judge` mit `rubric="manual-judge-1.1"`; ein Transport, `JudgeError`/`JudgeRunError` |
+| `__main__.py` | CLI: cases-from-tasks/cases-from-export/judge-export/judge/validate/plan/run/check/review-export/review-import/report |
 | `rubric.md` | Bewertungsraster (rubric-1.0) mit Skalenankern |
 | `data/` | Profile und aelterer Fixture-Korpus; optional spaeter `cases_research.jsonl` fuer verifizierte externe Bewertung |
 | `experiments/` | Protocol-2-Piloten `rule_comparison.json`, `start_comparison.json`, `adaptation_comparison.json`; historische Protocol-1-Presets bleiben unveraendert |
-| `notebooks/experiment.ipynb` | **Konsolidiertes manuelles Experiment (Teil A, Revision 5)**: eine `EXPERIMENT_ID` je Lauf, Demo-Standard (kein Netz, keine Dateien), Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate; Human in E/F, Judge in G/H, getrennte Ergebnistabellen und CSV-Export unter `runs/manual/<ID>/derived/`. Bibliothek: `evaluation/manual_experiment.py`. Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (nur Bibliothek/CLI). |
+| `notebooks/experiment.ipynb` | **Konsolidiertes manuelles Experiment (Teil A, Revision 5)**: eine `EXPERIMENT_ID` je Lauf, Demo-Standard (kein Netz, keine Dateien), Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate; Human in E/F, Judge in G/H, getrennte Ergebnistabellen und CSV-Export unter `runs/manual/<ID>/derived/`. Bibliothek: `evaluation/judge_experiment.py`. Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (nur Bibliothek/CLI). |
 | `notebooks/README.md` | Beschreibt alle Notebooks und den manuellen Evaluationszyklus |
 | `notebooks/auswertung.ipynb` | Historischer Offline-Artefaktleser; alte Aggregationen nicht als aktuellen Bedingungsreport behandeln |
 | `imports/` | Rohdaten der späteren STACK-/Moodle-Exporte (git-ignoriert) |
@@ -461,7 +460,7 @@ python -m evaluation cases-from-export \
     --output evaluation/imports/real_klausur_cases.jsonl
 
 # Manuelles Bewertungsarbeitsbuch im AZ-Layout (Kontext/Systemprompt byte-identisch)
-python -m evaluation manual-export \
+python -m evaluation judge-export \
     --cases evaluation/imports/real_klausur_cases.jsonl \
     --output ../docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx \
     --hypotheses ../docs/eval/kettenregel_klausur2_wise25_26/hypothesen.json
@@ -469,7 +468,7 @@ python -m evaluation manual-export \
 
 `cases-from-export` schreibt neben dem Korpus eine Seitendatei
 `<output>.attempts.json` (Zaehlungen, uebersprungene leere Versuche, Warnungen,
-deterministische Kontrollauswahl, Offline-Referenzprobe). `manual-export`
+deterministische Kontrollauswahl, Offline-Referenzprobe). `judge-export`
 erzeugt je Versuch ein Blatt im AZ-Layout plus Übersicht; der Kontext-Flags-JSON
 und der Systemprompt werden aus der Template-Mappe
 (`--template`, Default `manuell_erstantworten_AZ.xlsx`) uebernommen. Leere
@@ -550,8 +549,8 @@ Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine
 Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` im Notebook. Diese
 Funktionen bleiben über Bibliothek und CLI erreichbar.
 Die Legacy-Notebooks `manuelle_runde.ipynb` und `llm_bewertung.ipynb` wurden im
-Rückbau A.7 entfernt; ihre Logik lebt in `evaluation/manual_experiment.py`
-(Tutor-Runde) und `evaluation/manual_judge.py` (Judge-Runde).
+Rückbau A.7 entfernt; ihre Logik lebt in `evaluation/judge_experiment.py`
+(Tutor-Runde) und `evaluation/judge.py` (Judge-Runde).
 
 ### Manuelle Skala: LLM-Bewertung des Arbeitsbuchs
 
@@ -577,7 +576,7 @@ weil der USER-Teil je Zeile variiert). Der komplette Prompt je Zeile wird
 bewusst **nicht** in die Mappe geschrieben (die frühere Spalte I "LLM Promt"
 wird beim nächsten Lauf automatisch entfernt); die beobachteten Prompts liegen
 in der Serverantwort bzw. im Judge-Log.
-Transport ist die geschützte Route `POST /api/evaluation/manual-judge`
+Transport ist die geschützte Route `POST /api/evaluation/judge` mit `rubric="manual-judge-1.1"`
 (Regel `manual-judge-1.1`) — kein direkter Providerzugriff vom Client. Die
 manuelle Skala ist ein **Kalibrierungsartefakt**: getrennt von Humanratings
 (Spalten E/F) und von rubric-1.0-Judge-Ratings (`judge-rubric-1.0-v2`); sie
@@ -586,14 +585,14 @@ und nie mit den 0-5-Humanwerten gemittelt.
 
 ```bash
 # Offline: reiner Plan, keine Mappenänderung (I-08; kein Netz, keine Bewertungen)
-python -m evaluation manual-judge \
+python -m evaluation judge \
     --workbook ../docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx \
     --task tasks/ableitung_kettenregel_cos_002.json \
     --hypotheses ../docs/eval/kettenregel_klausur2_wise25_26/hypothesen.json
 
 # Live (explizite Freigabe): bewertet alle offenen Zeilen; Resume ueberspringt
 # bereits gefuellte G/H-Zellen; --limit portioniert gegen das Stundenlimit.
-python -m evaluation manual-judge --workbook ... --task ... --execute-live
+python -m evaluation judge --workbook ... --task ... --execute-live
 ```
 
 Bedingungen: Server mit `EVALUATION_API_ENABLED=1`, Evaluation-Credential
@@ -626,7 +625,7 @@ stammt aus älteren Läufen:
 zu klein (bei Temperatur 0.0 deterministisch je Zeile);
 `Evaluation judge generation failed.` = SAIA-/Upstream-Fehler (meist
 vorübergehend). Der Serverlog nennt zusätzlich Details
-(`manual-judge <id> invalid structured judgement` mit raw head/tail bzw.
+(`judge <id> invalid structured judgement` mit raw head/tail bzw.
 `generation failed` mit Fehlerklasse). Abhilfe: bei Truncation
 `EVALUATION_JUDGE_MAX_TOKENS` erhöhen (z. B. 3000) und den fehlgeschlagenen
 Lauf erneut starten — Resume überspringt gefüllte G/H-Zellen, Fehlzeilen

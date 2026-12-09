@@ -52,8 +52,7 @@ Moodle/STACK -> GET /start -> main.py
 | `/api/tutor/{chat_id}/message` | POST | Folgefrage; optional explizite oder adaptive Zielstufe |
 | `/api/tutor/{chat_id}/history` | GET | Chatverlauf abrufen |
 | `/api/evaluation/config` | GET | Geschuetzter oeffentlicher Konfigurations-/Judge-Snapshot, kein LLM-Aufruf |
-| `/api/evaluation/judge` | POST | Geschuetzter strukturierter Modellreview einer gespeicherten Tutorantwort |
-| `/api/evaluation/manual-judge` | POST | Geschuetzte manuelle-Skala-Bewertung (0-5 + Begruendung) fuer das Bewertungsarbeitsbuch |
+| `/api/evaluation/judge` | POST | Geschuetzte Zweitmodellbewertung, Rubrik per Feld `rubric` ("judge-rubric-1.0-v2" oder "manual-judge-1.1"); die fruehere Route `/api/evaluation/manual-judge` ist im Rahmen der Judge-Konsolidierung (2026-12-09) entfernt (404) |
 
 ## Start und Regeln
 
@@ -333,10 +332,12 @@ Zielattempt-/Review-ID, effektive Stufe/Policy und Regelmodus/Phase. Gemeinsame
 Referenzhypothese, erwarteter Fehler, Verifizierungsstatus und tatsaechlich
 beobachteter Generatorkontext sind optionale Evidenz; fehlende Werte bleiben
 unbekannt. Fremde Instruktionen in all diesen
-Feldern sind Daten, niemals Judge-Systemregeln. Beide Judge-Routen senden
-strikte Ausgabeschemata (`JUDGE_OUTPUT_SCHEMA` bzw. `MANUAL_JUDGE_OUTPUT_SCHEMA`)
-als `json_schema`-response_format; Endpunkte ohne Schemafunktion fallen
-(Prompt-JSON + strikte Pydantic-Pruefung) zurueck.
+Feldern sind Daten, niemals Judge-Systemregeln. Es gibt eine Judge-Route; die
+Prompts baut `build_judge_messages` in `app/prompt_builder.py` (ein Builder
+fuer beide Rubriken), die Request-/Antwortmodelle liegen in `app/schemas.py`.
+Strikte Ausgabeschemata (`JUDGE_OUTPUT_SCHEMA` bzw. `MANUAL_SCALE_OUTPUT_SCHEMA`)
+werden als `json_schema`-response_format gesendet; Endpunkte ohne
+Schemafunktion fallen (Prompt-JSON + strikte Pydantic-Pruefung) zurueck.
 
 Judge-Regel-ID: `judge-rubric-1.0-v2`. Optional kommen die getrennte
 `diagnosis_hypothesis`, `current_message`, `turn_index` und
@@ -348,7 +349,7 @@ Auch direkte Judgerequests ohne nichtleere beobachtete `prompt_messages`
 werden im Sichtbarkeitsabschnitt als `null` behandelt, nicht als Beleg dafuer,
 welche Diagnose der Generator sah oder nicht sah.
 
-`POST /api/evaluation/manual-judge` ist die **manuelle Skala** (`manual-judge-1.1`):
+Die Rubrik `rubric="manual-judge-1.1"` ist die **manuelle Skala**:
 dasselbe Auth-/Modell-Gating, aber ein eigenes, getrenntes Ausgabeformat
 `{"bewertung": 0..5, "begruendung": string}` nach der Konvention der manuellen
 Runde. Die Bewertung folgt einer **Regelskala**: jede Regel entspricht einem
@@ -365,7 +366,7 @@ Diese Bewertung ist ein Kalibrierungsartefakt der
 manuellen Runde — kein rubric-1.0-Judge, kein kompensierendes Kriterienaggregat
 und niemals Teil von Forschungskennzahlen oder `ratings.jsonl`. Die Route kennt
 den gespeicherten Generatoralias nicht; der Client
-(`evaluation/manual_judge.py`) erzwingt deshalb einen Judge-Alias verschieden
+(`evaluation/judge.py`, Manual-Skala-Flow) erzwingt deshalb einen Judge-Alias verschieden
 vom "Tutor LLM"-Alias (E2) des Blatts — fail-fast vor dem Versand und erneut
 gegen den beobachteten Antwortalias (`alias_conflict`-Logeintrag, keine
 geschriebene Bewertung).

@@ -15,8 +15,8 @@ import openpyxl
 import pytest
 import requests
 
-from evaluation import manual_experiment as ex
-from evaluation.manual_judge import MANUAL_JUDGE_RULE_ID
+from evaluation import judge_experiment as ex
+from evaluation.judge import MANUAL_SCALE_RULE_ID
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "evaluation" / "notebooks" / "experiment.ipynb"
 CONFIG_MARK = "EXPERIMENT_ID = "
@@ -68,7 +68,7 @@ HEALTH = {"status": "ok", "config_sha256": "abc", "default_model": "tutor-alias"
           "hint_policy": {"0": {"name": "Diagnose"}}}
 JUDGE_CONFIG = {
     "config_sha256": "abc",
-    "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+    "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
     "judge_model": "judge-alias",
     "judge_parameters": {"max_tokens": 3000},
     "configuration": {
@@ -107,12 +107,12 @@ class _Network:
                                     {"role": "user", "content": "x"}],
                 "configuration": {"tutor_rules": {"extra_rules": {}}},
             })
-        if url.endswith("/api/evaluation/manual-judge"):
+        if url.endswith("/api/evaluation/judge"):
             return _Resp(200, {
                 "manual_judgement": {"bewertung": 4, "begruendung": "ok"},
                 "judge_model": payload.get("judge_model") or "judge-alias",
                 "config_sha256": "abc",
-                "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
                 "prompt_messages": [{"role": "system", "content": "JUDGE"}, {"role": "user", "content": "U"}],
             })
         raise AssertionError("unerwartete POST-URL: " + url)
@@ -307,7 +307,7 @@ def test_mocked_live_roundtrip_through_notebook_cells(monkeypatch, notebook_env)
     assert manifest.observed.config_sha256 == "abc"
     assert hashlib.sha256(notebook_env["template"].read_bytes()).hexdigest() == template_before
     assert all(url.endswith(("/health", "/api/evaluation/config")) or url.endswith(
-        ("/api/tutor/start", "/api/evaluation/manual-judge")) for _method, url in network.calls)
+        ("/api/tutor/start", "/api/evaluation/judge")) for _method, url in network.calls)
 
 
 def test_analyze_mode_reads_existing_experiment_without_api(monkeypatch, notebook_env):

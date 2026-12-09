@@ -53,9 +53,9 @@ sie verbrauchen echte LLM-Aufrufe.
 | `test_tutor_regression.py` | **integration**: Stufe-1-Hinweis enthüllt die Endlösung nicht (String-Gegenprüfung; symbolische Prüfung via STACK/Maxima ist geplant) |
 | `test_task_cases.py` | Authored Taskbeispiele, eindeutige IDs/Fehlerreferenzen, instanzpassende Ableitung, pending/synthetische Provenienz und keine erfundenen Scores/Seeds |
 | `test_evaluation_real_cases.py` | Reale Klausurversuche: Score-/Status-Mapping aus dem authorisierten Export, leere Versuche übersprungen, `real_attempt`-Provenance, pending-Referenz, deterministische 4+4-Kontrollauswahl, Fail-fast bei gemischten Referenzen/Status |
-| `test_evaluation_manual_export.py` | Bewertungsarbogen-Generator: AZ-Layout, byte-identischer Template-Kontext/Systemprompt, CAS-Notation, Kontrollmarkierung, Warnblaetter fuer leere Versuche, Overwrite-Schutz |
-| `test_evaluation_manual_judge.py` | Manuelle Skala: 0-5-Regelskalenrubrik (niedrigste zutreffende Regel, min. ein Punkt Abzug), Hint-Hash-/Stufenvalidierung, Pflichtbegruendung, Auth-/Modell-Gating; Client schreibt nur leere Judge-Spalten G/H ("Judge LLM Bewertung"/"Judge LLM Begründung", alte Titel umbenannt, entfernte Prompt-Spalte I nicht wieder angelegt), Judge-Alias F2 je Blatt aus der beobachteten Antwort (mehrere Judge-Modelle moeglich), Judge-Systemprompt G2 und USER-Teil H2 (erste bewertete Zeile, gefuellte H2 bleibt), Rate-Limit-Abort und keine Forschungs-Kontamination |
-| `test_manual_experiment.py` | Konsolidiertes manuelles Experiment (Bibliothek `manual_experiment.py`): synthetische Temp-Vorlagen, Experimentordner/Manifest/Drift, Tutor-Runde mit gemocktem Transport (Skip-Regeln, E/F unangetastet, 429/Transport/3-Fehler-Abbruch, E2-Aliasregeln, `tutor_responses.jsonl`, ein Backup je Sitzung, Prompt-Split-Vertrag gegen den echten PromptBuilder, Extra-Regeln je Stufe), Judge-Erweiterung (`judge_model`, Offline read-only, ein Backup, `max_tokens`-Grenze, Drift), Provider-Abgleich (Matchingregeln, ±2-s-Fenster, Intervallzuordnung, `keine_antwort`, gemessene Werte in Spalte D, Judge nur CSV) und Ergebnistabellen |
+| `test_judge_export.py` | Bewertungsarbogen-Generator: AZ-Layout, byte-identischer Template-Kontext/Systemprompt, CAS-Notation, Kontrollmarkierung, Warnblaetter fuer leere Versuche, Overwrite-Schutz |
+| `test_judge_manual_scale.py` | Manuelle Skala: 0-5-Regelskalenrubrik (niedrigste zutreffende Regel, min. ein Punkt Abzug), Hint-Hash-/Stufenvalidierung, Pflichtbegruendung, Auth-/Modell-Gating; Client schreibt nur leere Judge-Spalten G/H ("Judge LLM Bewertung"/"Judge LLM Begründung", alte Titel umbenannt, entfernte Prompt-Spalte I nicht wieder angelegt), Judge-Alias F2 je Blatt aus der beobachteten Antwort (mehrere Judge-Modelle moeglich), Judge-Systemprompt G2 und USER-Teil H2 (erste bewertete Zeile, gefuellte H2 bleibt), Rate-Limit-Abort und keine Forschungs-Kontamination |
+| `test_judge_experiment.py` | Konsolidiertes manuelles Experiment (Bibliothek `judge_experiment.py`): synthetische Temp-Vorlagen, Experimentordner/Manifest/Drift, Tutor-Runde mit gemocktem Transport (Skip-Regeln, E/F unangetastet, 429/Transport/3-Fehler-Abbruch, E2-Aliasregeln, `tutor_responses.jsonl`, ein Backup je Sitzung, Prompt-Split-Vertrag gegen den echten PromptBuilder, Extra-Regeln je Stufe), Judge-Erweiterung (`judge_model`, Offline read-only, ein Backup, `max_tokens`-Grenze, Drift), Provider-Abgleich (Matchingregeln, ±2-s-Fenster, Intervallzuordnung, `keine_antwort`, gemessene Werte in Spalte D, Judge nur CSV) und Ergebnistabellen |
 | `test_evaluation_corpus.py` | Strikte Faelle/Profile, Datenverfuegbarkeit und Referenz-/Payloadtrennung |
 | `test_evaluation_runner.py`, `test_evaluation_conditions.py` | Offlineplaene, Bedingungs-/Skripthashes, Live-Gate, Configpreflight/-drift, Turnabhaengigkeiten, gewichtetes Budget, Ambiguitaet und Resume |
 | `test_evaluation_checks.py` | Tatsaechliche Prompts/effektive Flags/aktive Policy, deaktivierte Regeln, Doppelguard und begrenzte sichere Symbolik |
@@ -107,11 +107,11 @@ Fokussierte Offlinepruefung des Evaluationspfads aus `code/`:
 
 ```bash
 python -m pytest tests/test_task_cases.py tests/test_evaluation_real_cases.py \
-    tests/test_evaluation_manual_export.py tests/test_manual_experiment.py \
+    tests/test_judge_export.py tests/test_judge_experiment.py \
     tests/test_evaluation_corpus.py \
     tests/test_evaluation_conditions.py tests/test_evaluation_runner.py \
     tests/test_evaluation_checks.py tests/test_evaluation_report.py \
-    tests/test_evaluation_judge.py tests/test_server_config.py \
+    tests/test_evaluation_judge.py tests/test_judge_manual_scale.py tests/test_server_config.py \
     tests/test_prompt_preview.py tests/test_experiment_notebook.py \
     -m "not integration" -v
 ```

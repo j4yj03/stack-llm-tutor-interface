@@ -27,7 +27,7 @@ python -m jupyterlab evaluation/notebooks/experiment.ipynb
   `CONFIRM_ISOLATED_TUTOR=True` (isolierte Tutor-Datenbank, Befund I-17).
 - Phasen: Tutor-Batch (`POST /api/tutor/start`), optional Provider-Abgleich
   (`TRANSFER_PROVIDER_USAGE_TUTOR`/`TRANSFER_PROVIDER_USAGE_JUDGE`), Judge-Batch
-  (`POST /api/evaluation/manual-judge`, Judge-Alias ≠ Tutor-Alias), Mensch in
+  (`POST /api/evaluation/judge` mit `rubric="manual-judge-1.1"`, Judge-Alias ≠ Tutor-Alias), Mensch in
   Spalten E/F, Ergebnistabelle (Human und Judge getrennt).
 - Logs und vollständige API-Antworten liegen im Experimentordner
   (`tutor_log.csv`, `tutor_responses.jsonl`, `judge_log.csv`).

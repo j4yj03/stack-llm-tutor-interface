@@ -1,4 +1,4 @@
-"""Offline-Tests für den Bewertungsarbogen-Generator (evaluation.manual_export)."""
+"""Offline-Tests für den Bewertungsarbogen-Generator (evaluation.judge_export)."""
 
 import json
 from pathlib import Path
@@ -15,14 +15,14 @@ from tests.test_evaluation_real_cases import (
     _wrong,
 )
 
-from evaluation.manual_export import (
+from evaluation.judge_export import (
     JUDGE_LLM_TITLE,
     JUDGE_PROMPT_TITLE,
     JUDGE_USERPROMPT_TITLE,
     LEGACY_JUDGE_LLM_TITLE,
     LEGACY_JUDGE_USERPROMPT_TITLE,
     TUTOR_LLM_TITLE,
-    build_manual_workbook,
+    build_judge_workbook,
     configured_model_names,
     ensure_judge_llm_header,
     ensure_tutor_llm_headers,
@@ -124,7 +124,7 @@ def test_workbook_structure_and_template_copy(tmp_path: Path):
          "label": "Innerer Fehler", "expectation": "Struktur prüfen", "note": None},
     ])
     output_path = tmp_path / "arbogen.xlsx"
-    result = build_manual_workbook(
+    result = build_judge_workbook(
         cases_path=cases_path,
         output_path=output_path,
         template_path=template_path,
@@ -228,20 +228,20 @@ def test_template_validation_and_overwrite(tmp_path: Path):
         read_template_cells(broken, "A1")
 
     output_path = tmp_path / "arbogen.xlsx"
-    build_manual_workbook(
+    build_judge_workbook(
         cases_path=cases_path,
         output_path=output_path,
         template_path=template_path,
         sidecar_path=sidecar_path,
     )
     with pytest.raises(CorpusError, match="existiert bereits"):
-        build_manual_workbook(
+        build_judge_workbook(
             cases_path=cases_path,
             output_path=output_path,
             template_path=template_path,
             sidecar_path=sidecar_path,
         )
-    build_manual_workbook(
+    build_judge_workbook(
         cases_path=cases_path,
         output_path=output_path,
         template_path=template_path,
@@ -250,7 +250,7 @@ def test_template_validation_and_overwrite(tmp_path: Path):
     )
 
     with pytest.raises(CorpusError, match="Seitendatei"):
-        build_manual_workbook(
+        build_judge_workbook(
             cases_path=cases_path,
             output_path=tmp_path / "anderer.xlsx",
             template_path=template_path,
