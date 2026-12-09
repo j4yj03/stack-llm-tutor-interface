@@ -1,7 +1,10 @@
-"""Offline preparation and demonstration for the notebook testbench.
+"""Offline preparation, snapshot freezing, preview and demo support.
 
-Live requests remain the responsibility of Runner. Demonstration answers are
-hand-written fixtures, never LLM outputs or mathematical assessments.
+Formerly the library of the interactive notebook testbench, which was removed
+in the plan-A.7 teardown; the functions remain available for library/CLI use
+until their own consolidation (plan A.7.3). Live requests remain the
+responsibility of Runner. Demonstration answers are hand-written fixtures,
+never LLM outputs or mathematical assessments.
 """
 
 import json

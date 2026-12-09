@@ -18,7 +18,7 @@ The system follows a strict separation of responsibilities:
 - **SQLite** stores sessions, messages, current level, immutable initial baseline
   and session state
 - **JSON Schema** validates local task definitions
-- **The evaluation suite and Jupyter testbench** compare explicit context, rule,
+- **The evaluation suite and the experiment notebook** compare explicit context, rule,
   generation, start and adaptation conditions through the API; technical checks,
   disclosure indicators, human ratings and optional second-model ratings stay separate
 
@@ -128,10 +128,7 @@ stack-llm-tutor-interface/
 │   │   ├── data/                   # cases JSONL and context profiles
 │   │   ├── experiments/            # explicit conditions; older protocol-1 presets
 │   │   ├── notebooks/
-│   │   │   ├── testbench.ipynb
 │   │   │   ├── experiment.ipynb        # konsolidiertes manuelles Experiment (Demo-Standard)
-│   │   │   ├── manuelle_runde.ipynb    # Legacy, Rückbau nach Smoke-Test ausstehend
-│   │   │   ├── llm_bewertung.ipynb     # Legacy, Rückbau nach Smoke-Test ausstehend
 │   │   │   ├── auswertung.ipynb
 │   │   │   └── README.md
 │   │   ├── imports/                # raw exports, git-ignored
@@ -1140,57 +1137,45 @@ output boundary. General mode makes didactic output rules inactive, not the
 prompt's double reference permissions. The latest message remains visible
 when effective history is false, including at stage 0.
 
-#### Jupyter testbench
+#### Experiment notebook and protocol-2 tooling
 
-`notebooks/testbench.ipynb` provides case/profile/level selectors, `custom`
-checkboxes, request/preview inspection, generation, checks, tables/plots,
-casewise output comparison, notebook/CSV ratings, and report/export.
-It resolves `code/` from the notebook directory without changing the CWD.
+`notebooks/experiment.ipynb` is the consolidated manual-scale experiment
+(plan A): one `EXPERIMENT_ID` per run, demo by default (no networking, no
+file writes), Tutor and Judge batches only through explicit buttons after the
+`MODE='live'`/`EXECUTE_LIVE=True` gate and `CONFIRM_ISOLATED_TUTOR=True`.
+Demo outputs remain clearly marked hand-written `offline_demo` records;
+direct scripted demos use fixed levels and a planned `server_start` stays
+`not_executed` rather than fabricating a model start/adaptation decision.
 
-- `MODE='demo'` is the default: hand-written `execution_source='offline_demo'`
-  outputs, no networking/LLM/database. One deliberately disclosing answer
-  demonstrates the check; model quality, response times, and ratings are not invented.
-  Direct scripted demos use fixed levels; `server_start` stays `not_executed`
-  rather than fabricating a model start/adaptation decision.
-- `MODE='live'` additionally requires `EXECUTE_LIVE=True` and an explicit
-  `MODEL` accepted by the server allowlist. Keys stay in server configuration.
-- `FETCH_SERVER_CONFIGURATION=True` explicitly authorizes a protected GET only
-  in live mode, independently of generator dispatch; it makes no provider call.
-  `EXPECTED_CONFIG_FILE` can instead load a saved nonsecret snapshot offline.
-- `EXECUTE_JUDGE_LIVE=False` is independent of generator authorization. Judge
-  needs saved live successes, explicit distinct `JUDGE_MODEL` and its own run ID.
-- `MODE='analyze'` loads existing snapshots/artifacts without new API calls;
-  selection widgets are disabled. For notebook-prepared runs, original input
-  files are not required; analyze loads the inputs referenced by the manifest.
-
-Default grid: `CASE_SOURCE='tasks'`, 4 selected task error cases x 3 profiles
-(`base`, `diagnosis_feedback`, `custom`) x levels 0/1 x 1 repetition = 24 jobs.
-Notebook `protocol_version` is `eval-protocol-2`; `CASE_SOURCE='jsonl'` retains
-the older corpus route. `prepare_run` freezes selected cases, profiles, experiment,
-source tasks/schema and optional public configuration under
-`runs/<RUN_ID>/inputs/`. Identical preparation is reusable; changed conditions
-or demo/live mode require a new `RUN_ID`, never overwrite an existing run.
+Protocol-2 condition work (case/profile grids, condition/script identity,
+checks, neutral review export/import, model-aware paired comparisons and the
+optional `rubric-1.0` judge) has no interactive notebook anymore: the former
+`testbench.ipynb` was removed in the consolidation teardown (plan A.7). That
+removed notebook-bound UI — case/profile/level selectors, per-job request
+preview, in-notebook rating entry and the `compare_runs` cell — is a
+documented functional loss; the same functionality remains available through
+the library (`evaluation/notebook.py` for offline preparation and preview,
+`runner.py`, `checks.py`, `report.py`, `judge.py`) and the CLI (`validate`,
+`plan`, `run`, `check`, `review-export`, `review-import`, `report`). A planned
+run never starts itself; live batches require explicit `--execute-live`.
 `TUTOR_EVALUATION_RUNS` and `TUTOR_BASE_URL` optionally override output root
 and Tutor URL. `notebooks/auswertung.ipynb` is the separate offline artifact
 reader; it does not generate Tutor outputs.
 
 `CONDITION_ID`, `LEVEL_MODE=direct|server_start`, `USE_SERVER_CONTEXT`,
-`INTERACTION_SCRIPT`, expected configuration and both opt-ins are recorded.
-The notebook cannot change deployment rules through arbitrary prompt overrides.
-The common empirically chosen pilot baseline must be selected manually from
-documented pilot evidence and frozen before contrasts; there is no automatic
-baseline optimizer or proven optimal level. Do not confuse it with profile
-`base`, the operational default 1 or a session's stored initial baseline.
+`INTERACTION_SCRIPT`, expected configuration and both opt-ins are recorded
+by the planner. The planner cannot change deployment rules through arbitrary
+prompt overrides. The common empirically chosen pilot baseline must be
+selected manually from documented pilot evidence and frozen before contrasts;
+there is no automatic baseline optimizer or proven optimal level. Do not
+confuse it with profile `base`, the operational default 1 or a session's
+stored initial baseline.
 
-Analyze is not strictly read-only: Run All recomputes checks and derived
-artifacts. It therefore still requires matching source/policy hashes; CLI
-planned runs also need their manifest-referenced original input files.
-
-The older `auswertung.ipynb` still uses CWD-relative paths and hand-written
-aggregations rather than the current reporting functions. Prefer testbench
-`MODE='analyze'` or `report.py` for authoritative model-aware, demo-excluding
-metrics until that older notebook is synchronized. Do not assume its path
-bootstrap or paired comparisons are identical to the testbench.
+CLI-planned runs require their manifest-referenced original input files;
+runs whose inputs were snapshotted by `prepare_run` can be analyzed without
+them. Analyze is not strictly read-only: recomputing checks and derived
+artifacts still requires matching source/policy hashes. Do not edit snapshots
+or hashes to bypass that check; use the matching source version or a new run.
 
 The local preview is only for direct initial targets with explicit context
 flags, not server selection/defaults or guessed follow-up history. It is not an
@@ -1523,7 +1508,7 @@ tests/
 ├── test_task_cases.py
 ├── test_evaluation_real_cases.py
 ├── test_evaluation_manual_export.py
-├── test_manual_roundtrip_notebook.py
+├── test_manual_experiment.py
 ├── test_evaluation_manual_judge.py
 ├── test_evaluation_conditions.py
 ├── test_evaluation_runner.py
@@ -1531,6 +1516,7 @@ tests/
 ├── test_evaluation_report.py
 ├── test_evaluation_judge.py
 ├── test_evaluation_notebook.py
+├── test_experiment_notebook.py
 └── test_moodle_snippets.js        # Node test doubles, not pytest
 ```
 
@@ -1618,62 +1604,25 @@ testing the full notebook workflow. These tests must remain entirely offline:
 - Conditions/judge: full script/turn/start identity, effective levels as outcomes,
   distinct explicit aliases, separate ratings/reports, hypothesis/current-message/
   rule settings evidence and unknown visibility when real prompts are missing
-- Notebook: output-free committed cells, offline Run All from its own
-  directory, analysis using only snapshots, mocked live/rating/report roundtrip
+- Notebook: output-free committed cells, offline execution from its own
+  directory, analysis using only snapshots, mocked live/rating/report workflow
 
 `notebooks/experiment.ipynb` is the consolidated manual experiment (Revision 5 of
 `docs/plan_experiment_notebook_pipeline_auswertung.md`, Teil A): one `EXPERIMENT_ID`,
 Demo by default, Tutor and Judge batches only through explicit buttons after the
 `MODE='live'`/`EXECUTE_LIVE=True` gate and `CONFIRM_ISOLATED_TUTOR=True`. It does not
-replace the protocol-2 testbench (no condition matrix, `rubric-1.0`, `compare_runs`
+offer protocol-2 condition work (no condition matrix, `rubric-1.0`, `compare_runs`
 in the notebook; these remain available through the library and CLI).
 
-`notebooks/manuelle_runde.ipynb` is the interactive manual-round helper (legacy; removal
-after the user's smoke test, plan A.7): it
-reads the AZ-layout workbook, submits answers per selected hint level through
-`POST /api/tutor/start` with the sheet's own context flags, and writes the
-tutor answer into the level row plus the level-specific part of the observed
-system prompt (from the response's `prompt_messages`, split at the
-AKTUELLE-HILFESTUFE marker plus level-dependent rules) into column B
-("Hilfestufen Promt") and the level-independent base prompt into D2
-("Tutor LLM Systempromt", legacy "LLM Systempromt" renamed on the next
-write); the used generator alias goes into E2 under the
-"Tutor LLM" block and a rough client-side token estimate (about 4 characters
-per token, no server token usage) into column D ("Token (geschätzt)"); the
-optional provider-transfer step fetches the request logs from the provider
-management API (`GET {PROVIDER_MANAGEMENT_API_URL}/manage/logs` with Bearer
-`PROVIDER_MANAGEMENT_API_TOKEN`, read from the environment or `code/.env`,
-never displayed/logged/placed in URLs; paginated, look-back `PROVIDER_LOG_RANGE`
-capped at 24 h) instead of the former dashboard export file, and writes
-measured per-request values as `tokens (€cost)` into column D — only in rows
-that currently hold a tutor answer in column C (a `written` log entry can be
-older than the current workbook state, e.g. after restoring a backup; rows
-without an answer stay untouched and are reported as `skipped_no_answer`),
-renaming the header to "Token (gemessen)" only for sheets that actually
-received measured values. The API reports each attempt's token count directly
-(per request), so the former cumulative-interpretation heuristic is gone; only
-status-200 attempts are matched against the tutor log (±2 s, nearest, at most
-one attempt per log row) with a model match against `model_returned` —
-attempt/model pairs with a different model (e.g. other traffic on the same
-key) are reported as unassigned model mismatches and never transferred;
-only rows with outcome `written` are transferred;
-failed attempts and other traffic on the key stay unmatched in the report CSV
-next to `tutor_log.csv`. Demo mode performs no fetch and no file write; fetch
-and transfer require the explicit live gate.
-Ratings live in E ("Bewertung (0-5)") and F ("Grund"); the manual-scale judge
-columns are G/H ("Judge LLM Bewertung"/"Judge LLM Begründung") plus the judge
-alias in F2 ("Judge LLM", per sheet from the observed response), the judge
-system prompt in G2 ("Judge LLM Systempromt") and the judge user part in
-H2 ("Judge LLM Userpromt", first rated row of the sheet); the former complete
-prompt column I ("LLM Promt") is no longer written and is removed from legacy
-workbooks on the next run.
-It never
-touches the rating/reason
-columns, never overwrites filled answer cells without an explicit flag, makes
-a backup before the first write, and logs live calls in `tutor_log.csv`.
-Demo mode is the committed default and performs no network or file writes;
-tests exercise the roundtrip with a mocked transport and temporary workbook
-copies.
+`test_evaluation_notebook.py` covers the library-level notebook support
+(`prepare_run`, `write_demo_results`, `preview_messages`, `verify_notebook_inputs`,
+config fetch) with temporary run directories. `test_experiment_notebook.py`
+executes trusted `experiment.ipynb` cells with mocked transports. Optional
+notebook/SymPy dependencies can produce explicit skips; skips are not proof
+that these paths work. For notebook changes, install `requirements-evaluation.txt`
+and ensure those tests run. Never modify the checked-in corpus to simulate
+resume changes; use a temporary corpus copy. Do not write tests against the
+user's real database or existing runs.
 
 The `Übersicht` sheet of the real-round workbook carries additional columns
 J–R ("Tutor LLM", "Tutor LLM Systempromt", "Tutor LLM Antwort (Stufe 0)",
@@ -1978,7 +1927,8 @@ Avoid persisting personal student data for reproducibility.
 10. Existing-chat JSON identity compares declared Pydantic context, but UUID access is unauthenticated and concurrent generation/store calls have no session lock or idempotency protocol
 11. Full Moodle/STACK deployment validation remains outstanding; local snippet tests use test doubles only
 12. Weighted budgeting shares only one source run's serial generator/judge journals, not concurrent runs or other clients using the same provider key
-13. The older `auswertung.ipynb` has not been synchronized with the testbench's path handling and model-aware reporting; prefer `MODE='analyze'` in the testbench or CLI reports
+13. The older `auswertung.ipynb` has not been synchronized with the testbench's path handling and model-aware reporting; prefer CLI reports
+    (`python -m evaluation report`) for authoritative metrics; the interactive testbench notebook was removed in the consolidation teardown (plan A.7)
 14. Monotonic elapsed time is unknown after restart or worker change; no active-work tracker or validated learner-state inference exists
 15. An optional judge is an uncertain model rating, not calibrated human expertise or symbolic verification; distinct aliases do not prove independent weights
 16. The manual-judge rubric's fixed level cap ("Endloesung oder vollstaendiger Rechenweg auf Stufe 0-3 fuehrt zu maximal 1") was misapplied to level-4 hints by a same-model qwen3.8-27b judge pass (8 of 31 level-4 rows rated 1 on 2026-12-07, two with a Begruendung that concluded 4/5 but emitted 1); a distinct glm-5.3-flash judge pass showed no such pattern. The manual-judge route does not enforce judge-alias difference from the saved generator alias (unlike the rubric-1.0 tooling); see `docs/diagnose_judge_rubrik_und_provider_abgleich_2026-12-07.md`. On 2026-12-08 the rubric was sharpened into an explicit rule scale (rules correspond to the scale points 0-5; the rating is the level of the lowest applicable rule, so each rule not fully fulfilled costs at least one point) and the level cap now states explicitly that a complete derivation incl. final answer is level-appropriate on level 4; since the same day the manual-judge client enforces a judge alias different from the sheet's saved generator alias (E2; fail-fast before dispatch and an `alias_conflict` log record with no written rating on the observed response alias — the route itself still cannot know the generator alias), and the rubric id is now `manual-judge-1.1` (the `manual-judge-1.0` logs cover the intermediate 2026-12-08 morning rubric; do not mix the two rating generations). Workbook titles were renamed ("Evaluations LLM" -> "Judge LLM", "Evaluations Systempromt" -> "Judge Systempromt") and the judge alias is now written per sheet only; findings, the anchor-to-rule derivation probe against the AZ human table and open points are documented in `docs/diagnose_manual_judge_regeln_provider_api_2026-12-08.md`. On 2026-12-08 the workbook headers were further disambiguated ("LLM Systempromt" -> "Tutor LLM Systempromt", "LLM Bewertung"/"LLM Begründung" -> "Judge LLM Bewertung"/"Judge LLM Begründung", "Judge Systempromt"/"Judge Userpromt" -> "Judge LLM Systempromt"/"Judge LLM Userpromt"); the former complete-prompt column I ("LLM Promt") is no longer written and is removed from legacy workbooks, and the provider transfer writes measured tokens only into rows that actually hold a tutor answer in column C (27 stale values without answers were cleared from `real_klausur_erstantworten.xlsx`); findings, evidence and open points are documented in `docs/diagnose_provider_abgleich_und_evaluation_endpoint_2026-12-08.md`
@@ -1997,8 +1947,8 @@ Avoid persisting personal student data for reproducibility.
 7. Maintain offline tests and local Ollama fallback; watch total provider-key use beyond the run-local budget
 
 The example corpus, evaluation logging/journal, baseline output checks, and
-interactive testbench already exist. Extend them rather than creating another
-independent evaluation or prompt-generation path.
+the consolidated manual experiment notebook already exist. Extend them rather
+than creating another independent evaluation or prompt-generation path.
 
 ---
 
@@ -2050,17 +2000,17 @@ Run the offline evaluation/notebook tests:
 python -m pytest tests/test_tutor_rules.py tests/test_task_cases.py \
     tests/test_runtime_config.py tests/test_evaluation_corpus.py \
     tests/test_evaluation_real_cases.py tests/test_evaluation_manual_export.py \
-    tests/test_manual_roundtrip_notebook.py \
+    tests/test_manual_experiment.py tests/test_experiment_notebook.py \
     tests/test_evaluation_conditions.py tests/test_evaluation_runner.py \
     tests/test_evaluation_checks.py tests/test_evaluation_report.py \
     tests/test_evaluation_judge.py tests/test_evaluation_notebook.py \
     -m "not integration" -v
 ```
 
-Open the testbench (default `MODE='demo'`, no network/LLM/database):
+Open the consolidated experiment notebook (default `MODE='demo'`, no network/LLM/database):
 
 ```bash
-python -m jupyterlab evaluation/notebooks/testbench.ipynb
+python -m jupyterlab evaluation/notebooks/experiment.ipynb
 ```
 
 Validate or plan a pilot without dispatching any requests:

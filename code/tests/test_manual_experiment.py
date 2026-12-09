@@ -682,6 +682,21 @@ def test_measured_token_format_and_parse_roundtrip():
     assert ex.parse_measured_tokens("abc") is None
 
 
+def test_provider_fetch_reports_auth_errors(monkeypatch):
+    """HTTP 401/403 der Management-API bleiben explizite Fehler, nie gute Werte."""
+
+    class _Resp:
+        status_code = 401
+        text = "Unauthorized"
+
+        def json(self):
+            return {"error": "Unauthorized"}
+
+    monkeypatch.setattr("requests.get", lambda *args, **kwargs: _Resp())
+    with pytest.raises(ex.ExperimentError, match="401"):
+        ex.fetch_provider_attempts("https://prov.example/v1", "token", "24h")
+
+
 def test_tutor_provider_transfer_overwrites_estimate_in_column_d(runs_root, template, monkeypatch):
     directory = Path(init(template, levels=(0,))["directory"])
     workbook_path = directory / "workbook.xlsx"
@@ -723,6 +738,35 @@ def test_tutor_transfer_refuses_changed_answer_and_keeps_estimate(runs_root, tem
         fetch=lambda url, token, rng, timeout: [_attempt_at_log(directory, "R01")],
     )
     assert result["excel_status"] == {"antwort_geaendert": 1}
+    assert sheet_cell(workbook_path, "R01", 7, 4) == ex.estimate_tokens("Denke an die Kettenregel.")
+
+
+def test_provider_transfer_skips_rows_without_tutor_answer(runs_root, template, monkeypatch):
+    """Gemessene Tokens landen nur in Stufenzeilen mit vorhandener Tutorantwort (Spalte C).
+
+    Ein 'written'-Logeintrag kann aelter sein als der Mappenstand (z. B. nach
+    Backup-Rueckkopie): ohne Antwortzelle bleibt die Zeile unberuehrt.
+    """
+    directory = Path(init(template, levels=(0,))["directory"])
+    workbook_path = directory / "workbook.xlsx"
+    monkeypatch.setattr(ex, "provider_settings", lambda: ("https://prov.test", "tok", "Quelle: test"))
+    fake = FakeTutor()
+    run_round(directory, fake.post, get=fake.get)
+    workbook = openpyxl.load_workbook(workbook_path)
+    workbook["R01"].cell(row=7, column=3).value = None
+    workbook.save(workbook_path)
+    workbook.close()
+    before = hashlib.sha256(workbook_path.read_bytes()).hexdigest()
+
+    result = ex.run_provider_transfer(
+        directory, source="tutor", execute_live=True,
+        fetch=lambda url, token, rng, timeout: [_attempt_at_log(directory, "R01")],
+    )
+    assert result["zugeordnet"] == 1
+    assert result["excel_status"] == {"keine_antwort": 1}
+    assert hashlib.sha256(workbook_path.read_bytes()).hexdigest() == before
+    assert sheet_cell(workbook_path, "R01", 6, 4) == ex.TOKEN_HEADER_ESTIMATED
+    # Die alte Schaetzung bleibt stehen; ein Messwert wird nicht ueberschrieben.
     assert sheet_cell(workbook_path, "R01", 7, 4) == ex.estimate_tokens("Denke an die Kettenregel.")
 
 

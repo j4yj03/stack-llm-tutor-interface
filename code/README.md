@@ -93,23 +93,24 @@ Serverhash, Policy, Input- und Skripthashes. Direkte Zielstufen und serverseitig
 Startwahl sind verschiedene Experimente; Skriptzeiten sind Simulation,
 keine gemessene Lernzeit.
 
-Interaktiver Einstieg mit Beispielaufgaben und konfigurierbarem Kontext:
+Notebook-Einstieg für das manuelle Experiment (manuelle Skala, Standard
+`MODE='demo'`: kein Netz und keine Dateiänderungen):
 
 ```bash
 python -m pip install -r requirements-evaluation.txt
-python -m jupyterlab evaluation/notebooks/testbench.ipynb
+python -m jupyterlab evaluation/notebooks/experiment.ipynb
 ```
 
-Für die manuelle Bewertungsrunde überträgt
-`evaluation/notebooks/manuelle_runde.ipynb` die Studierendenantworten aus dem
-Bewertungsarbeitsbuch interaktiv je Hilfestufe an den Tutor und schreibt die
-Antworten zurück in die Excel (Standard `MODE='demo'`: Trockenlauf ohne Netz
-und ohne Dateiänderungen).
+Protocol-2-Bedingungen (Bedingungs-/Skriptmatrix, `rubric-1.0`-Judge,
+`compare_runs`) laufen über Experiment-JSON und CLI (`validate`, `plan`,
+`run --execute-live`, `check`, `review-export`, `review-import`, `report`);
+die interaktive Testbench wurde im Rückbau A.7 entfernt (dokumentierter
+Funktionsverlust der Notebook-UI).
 
-Das Notebook startet als Offline-Demo mit Taskbeispielen und Levels 0/1.
-Die Konfigurationszellen bieten Bedingung, Startwahl, Skript, Config-Snapshot
-und separate Generator-/Judge-Gates. Das ist keine Aussage ueber aktuelle
-Testpasszahlen. Der aktuelle Notebook-/CLI-/Python-Vertrag steht in
+Das Notebook startet als Offline-Demo mit der Vorlage der manuellen Skala;
+Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate. Das ist keine
+Aussage ueber aktuelle Testpasszahlen. Der aktuelle Notebook-/CLI-/Python-
+Vertrag steht in
 [evaluation/README.md](evaluation/README.md), das Bewertungsraster in
 [evaluation/rubric.md](evaluation/rubric.md). Forschungsdesign:
 [Evaluationsprotokoll](../docs/evaluation_protocol.md).

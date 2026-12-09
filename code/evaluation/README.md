@@ -62,10 +62,7 @@ Zweitmodellratings bleiben getrennt. Konzept:
 | `rubric.md` | Bewertungsraster (rubric-1.0) mit Skalenankern |
 | `data/` | Profile und aelterer Fixture-Korpus; optional spaeter `cases_research.jsonl` fuer verifizierte externe Bewertung |
 | `experiments/` | Protocol-2-Piloten `rule_comparison.json`, `start_comparison.json`, `adaptation_comparison.json`; historische Protocol-1-Presets bleiben unveraendert |
-| `notebooks/testbench.ipynb` | **Interaktive Testbench**: Fall-/Profil-/Stufenwahl, Kontext-Checkboxen, Request-/Prompt-Vorschau, Demo/Live/Analyse, Checks, Ratings im Notebook, Tabellen/Diagramme und Export |
-| `notebooks/experiment.ipynb` | **Konsolidiertes manuelles Experiment (Teil A, Revision 5)**: eine `EXPERIMENT_ID` je Lauf, Demo-Standard (kein Netz, keine Dateien), Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate; Human in E/F, Judge in G/H, getrennte Ergebnistabellen und CSV-Export unter `runs/manual/<ID>/derived/`. Bibliothek: `evaluation/manual_experiment.py`. Funktionsverlust gegenüber `testbench.ipynb`: keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs`. |
-| `notebooks/manuelle_runde.ipynb` | **Legacy, Manuelle Runde (Excel → Tutor → Excel)**: liest Studierendenantworten aus dem Bewertungsarbeitsbuch, sendet sie interaktiv je Hilfestufe an die Tutor-API und überträgt die Antworten zurück (Zeile je Stufe: C=Antwort, D=Token-Schätzung bzw. gemessener Wert `Tokens (€Preis)` aus dem optionalen Provider-Abgleich, B=stufenspezifischer Systemprompt-Teil, D2=stufenunabhängiger Basis-Systemprompt unter "Tutor LLM Systempromt", E2=Tutor-Modellalias; Bewertung/Grund in E/F werden nie angetastet; der Provider-Abgleich schreibt Messwerte nur in Zeilen mit vorhandener Tutorantwort und nur bei übereinstimmendem Modell (`attempt.model` vs. `model_returned`); abweichende Paare werden als Modellabweichung gemeldet, nie still übertragen; Backup + Log) |
-| `notebooks/llm_bewertung.ipynb` | **Legacy, LLM-Bewertung (Zyklus Teil 2)**: bewertet die Tutorantworten über die geschützte `manual-judge`-Route in die Spalten G/H, zeigt Stufenverteilungen und den Kalibrierungsvergleich Human ↔ LLM, sobald die menschliche Bewertung (E/F) eingetragen ist |
+| `notebooks/experiment.ipynb` | **Konsolidiertes manuelles Experiment (Teil A, Revision 5)**: eine `EXPERIMENT_ID` je Lauf, Demo-Standard (kein Netz, keine Dateien), Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate; Human in E/F, Judge in G/H, getrennte Ergebnistabellen und CSV-Export unter `runs/manual/<ID>/derived/`. Bibliothek: `evaluation/manual_experiment.py`. Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (nur Bibliothek/CLI). |
 | `notebooks/README.md` | Beschreibt alle Notebooks und den manuellen Evaluationszyklus |
 | `notebooks/auswertung.ipynb` | Historischer Offline-Artefaktleser; alte Aggregationen nicht als aktuellen Bedingungsreport behandeln |
 | `imports/` | Rohdaten der späteren STACK-/Moodle-Exporte (git-ignoriert) |
@@ -255,36 +252,48 @@ ambiguous, keine implizite Retryfreigabe.
 Arbeitsverzeichnis `code/`; eine isolierte Tutor-Instanz mit eigener
 `DATABASE_PATH` nutzen (nicht die produktive DB).
 
-### Notebook
+### Protocol-2-Läufe (Bibliothek/CLI)
 
 Python 3.11 wird fuer die separate Evaluationsumgebung empfohlen:
 
 ```bash
 python -m pip install -r requirements-evaluation.txt
-python -m jupyterlab evaluation/notebooks/testbench.ipynb
 ```
 
-1. Mit `MODE = 'demo'` alle Zellen ausfuehren: keine Netzwerkaufrufe,
-   keine LLMs und keine Datenbank. Die handgeschriebenen Demoausgaben
-   zeigen die Checks einschliesslich einer absichtlich offengelegten Loesung.
-2. Faelle, Profile und Stufen auswaehlen; fuer `custom` die Kontextfelder
-   per Checkbox festlegen. Standard: vier Taskfaelle, drei Profile, Stufen 0/1,
-   eine Wiederholung = 24 Jobs. Fuer einen Vergleich `base` beibehalten.
-3. Planungszelle ausfuehren und Request/Prompt-Vorschau kontrollieren.
-   Korpus, Profile und Experiment werden unter `runs/<RUN_ID>/inputs/`
-   eingefroren. Geaenderte Konfiguration erfordert einen neuen `RUN_ID`.
-4. Fuer echte Tutorhinweise: `MODE = 'live'`, explizites `MODEL` aus der
-    Server-Allowlist, neue `RUN_ID`, `BASE_URL` der isolierten Instanz und
-    `EXECUTE_LIVE = True`. Providerkeys bleiben auf dem Server;
-    geschuetzte Funktionen nutzen dasselbe Evaluation-Credential
-    (EVALUATION_LLM_API_KEY, sonst TUTOR_LLM_API_KEY) wie der Server.
-5. Automatische Checks und Tabellen auswerten; Hinweise fallweise unter
-   verschiedenen Profilen vergleichen. Fachliche Ratings im Notebookformular
-   speichern oder den neutralen CSV-Bogen extern bewerten und importieren.
-6. Berichtszellen nach der Bewertung erneut ausfuehren. CSVs, Diagramme,
-   Referenzdaten und Rohprompts liegen nur im git-ignorierten Laufordner.
-   `MODE = 'analyze'` mit derselben `RUN_ID` laedt einen bestehenden Lauf
-   ohne neue API-Aufrufe.
+Die interaktive Testbench (`testbench.ipynb`) wurde im Rückbau A.7 entfernt.
+Protocol-2-Bedingungen laufen über ein Experiment-JSON plus CLI (`validate`,
+`plan`, `run --execute-live`, `check`, `review-export`, `review-import`,
+`report`) oder über die Bibliothek (`prepare_run`, `write_demo_results`,
+`preview_messages`, `verify_notebook_inputs` in `evaluation/notebook.py`).
+Der Wegfall der Notebook-UI — Fall-/Profil-/Stufenselektoren, Request-/Prompt-
+Vorschau je Job, Ratings im Notebook und die `compare_runs`-Zelle — ist ein
+dokumentierter Funktionsverlust; dieselben Funktionen bleiben über die
+Bibliotheksfunktionen und Python-Aufrufe erreichbar.
+
+1. Offline prüfen und planen: `validate` und `plan` mit einem Experiment aus
+   `evaluation/experiments/` (eigene Eingaben ueber `--cases`/`--profiles`
+   und ein separat validiertes Experiment-JSON). Korpus, Profile, Aufgaben,
+   Schema und Experiment werden unter `runs/<RUN_ID>/inputs/` eingefroren.
+   Geaenderte Konfiguration erfordert einen neuen Lauf; ein geplanter Lauf
+   startet sich nie selbst.
+2. Lokale Demo ohne Netz/LLM/Datenbank: `prepare_run(...)` +
+   `write_demo_results(run_dir)`. Die Demoausgaben sind handgeschrieben und
+   deutlich als `offline_demo` markiert; sie zeigen die Checks
+   einschliesslich einer absichtlich offengelegten Loesung. Ein geplanter
+   `server_start` bleibt `not_executed`, statt eine Startwahl/Adaption zu
+   erfinden.
+3. Fuer echte Tutorhinweise: isolierte Tutorinstanz mit eigener
+   `DATABASE_PATH`, dann `run --execute-live` (Fortsetzung `--resume`).
+   Providerkeys bleiben auf dem Server; geschuetzte Funktionen nutzen
+   dasselbe Evaluation-Credential (EVALUATION_LLM_API_KEY, sonst
+   TUTOR_LLM_API_KEY) wie der Server.
+4. Automatische Checks (`check`) auswerten; den neutralen CSV-Bogen extern
+   bewerten (ohne Modell-/Profilspalten, `review_mapping.json` nicht
+   weitergeben) und mit `review-import` einlesen.
+5. Bericht mit `report`. CSVs, Diagramme, Referenzdaten und Rohprompts
+   liegen nur im git-ignorierten Laufordner. Bedingungsvergleiche erzeugt
+   `report` ueber mehrere Läufe; effektive Stufen/Phasen sind Ergebnisse,
+   keine Match-Schluessel.
 
 Der Beispielkorpus enthaelt **12 synthetische Faelle / 4 Aufgabeninstanzen**:
 
@@ -317,25 +326,24 @@ berichtet. Keine Endloesung erkannt bedeutet `inconclusive`, nie ein
 Abwesenheitsbeweis. Demoantworten und ihre Checks/Ratings sind aus
 Forschungskennzahlen ausgeschlossen.
 
-Das Notebook findet `code/` auch von seinem Unterverzeichnis aus.
-Optional: `TUTOR_EVALUATION_RUNS` fuer einen anderen Artefaktordner und
-`TUTOR_BASE_URL` fuer eine andere Tutorinstanz. Nach Kernelneustart kann
-`RESUME = True` offene Jobs fortsetzen; das Stundenbudget wird fuer diesen
-Lauf aus dem Journal rekonstruiert. Nutzung anderer Laeufe/Clients wird
-nicht vom lokalen Runnerbudget erfasst.
+Das Notebook `experiment.ipynb` (manuelle Skala) findet `code/` auch von
+seinem Unterverzeichnis aus. Optional: `TUTOR_EVALUATION_RUNS` fuer einen
+anderen Artefaktordner und `TUTOR_BASE_URL` fuer eine andere Tutorinstanz.
+Bei der CLI setzt `--resume` offene Jobs fort; das Stundenbudget wird fuer
+diesen Lauf aus dem Journal rekonstruiert. Nutzung anderer Laeufe/Clients
+wird nicht vom lokalen Runnerbudget erfasst.
 
-Die aktuellen Notebookkonfigurationszellen enthalten folgenden Vertrag;
-Implementierungsabgleich ist keine Behauptung erfolgreicher Run-All- oder
-Deploymenttests. Auswahlwidgets steuern Faelle/Profile/Stufen, weitere
-Bedingungen sind explizite Konfigurationswerte:
+Die Bedingungsfelder sind im Experiment-JSON bzw. als `prepare_run`-Parameter
+festzulegen; der Planer kann Deployregeln nicht ueber beliebige Prompt-
+Overrides aendern:
 
-| Notebookwert | Default | Verhalten |
+| Feld | Default | Verhalten |
 |---|---|---|
 | `CASE_SOURCE` | `tasks` | Authored Taskbeispiele; `jsonl` behaelt den separaten Korpusweg |
 | `TASKS_DIR`, `TASK_SCHEMA_PATH` | lokale Task-/Schemapfade | Ausgewaehlte Quellen und Schema werden mit eingefroren |
 | `HINT_LEVELS`, `LEVEL_MODE` | `[0, 1]`, `direct` | `server_start` setzt `[0]` nur als Platzhalter und sendet null |
 | `CONDITION_ID`, `USE_SERVER_CONTEXT` | `default`, `False` | Deploymentlabel und Nutzung beobachteter Serverdefaults |
-| `INTERACTION_SCRIPT` | `[]` | Explizite geordnete Folgefragen; Historiencheckbox nur mit Skript aktivierbar |
+| `INTERACTION_SCRIPT` | `[]` | Explizite geordnete Folgefragen; Historie nur mit Skript |
 | `ALLOW_UNVERIFIED_CASES`, `ALLOW_TASK_DERIVED_CASES` | `True`, `True` | Opt-ins fuer kontrollierte synthetische Empirie, kein Verifizierungsnachweis |
 | `FETCH_SERVER_CONFIGURATION` | `False` | Nur in `live` explizit autorisierter Config-GET, unabhaengig von Generatorfreigabe |
 | `EXPECTED_CONFIG_FILE` | leer | Offline Public-Snapshot laden; keine Secretdatei |
@@ -345,16 +353,16 @@ Bedingungen sind explizite Konfigurationswerte:
 | `JUDGE_COMPARE_HUMANS` | `False` | Separate Abweichungstabellen, keine Ratingaggregation |
 | `COMPARE_RUN_DIRS` | `[]` | Offlinevergleich weiterer gespeicherter Bedingungen |
 
-`CUSTOM_FLAGS` aktiviert im Default Task/Antwort, Diagnose/Feedback und
+`custom_flags` aktiviert im Default Task/Antwort, Diagnose/Feedback und
 Lernziele, aber keine in diesen Tasks fehlenden `math_rules`. Der JSONL-Katalog
 hat weiterhin die 12 Fixtures; `CASE_IDS` passend zur gewaehlten Quelle setzen.
-Keine Aenderung am Produktions-`.env` oder an Serverregeln durch Notebookfelder.
-Der geschuetzte Config-GET ist Netzwerk, aber kein LLM-Aufruf; Demo und Analyze
-unterdruecken ihn auch bei gesetztem Fetchflag.
+Keine Aenderung am Produktions-`.env` oder an Serverregeln durch Planer-/Experimentparameter.
+Der geschuetzte Config-GET ist Netzwerk, aber kein LLM-Aufruf; Demo- und
+Analyse-Plaene unterdruecken ihn auch bei gesetztem `fetch=True`.
 
 `prepare_run` friert auch Task-/Schemaquellen, optionalen Public-Snapshot und
 Bedingungs-/Skriptidentitaet ein. Ohne Skript ist Historie weiterhin unzulaessig.
-Notebook-`protocol_version` ist jetzt `eval-protocol-2`; bestehende
+Planungs-/Experimentidentitaet nutzt `eval-protocol-2`; bestehende
 `pilot.json`/`context_core.json` behalten ihre eigene `eval-protocol-1`-Identitaet.
 Studienabschnitte und API-`stage="diagnostic"|"hint"` nicht gleichsetzen.
 Demo schreibt feste handgeschriebene Stage-0-/Hintausgaben; `server_start`
@@ -366,8 +374,9 @@ Committete Notebooks muessen output- und execution-count-frei bleiben;
 untrusted Texte in HTML escapen. Teststatus im konkreten Testlauf feststellen,
 keine globale Passzahl aus vorhandenen Zellen ableiten.
 
-`MODE='analyze'` dispatcht nicht, kann bei Run All aber Checks und abgeleitete
-Dateien neu schreiben. Das ist nicht strikt read-only: passende Quellen und
+`MODE='analyze'` (Experiment-Notebook) dispatcht nicht, kann beim erneuten
+Ausfuehren der Ergebnis-/Exportzellen aber Checks und abgeleitete Dateien
+schreiben. Das ist nicht strikt read-only: passende Quellen und
 Policyhashes sind weiterhin notwendig. Notebook-Snapshots koennen ohne die
 urspruenglichen Eingabepfade analysiert werden; CLI-Runs brauchen die im
 Manifest referenzierten Inputs. Der aeltere `auswertung.ipynb`-Pfad arbeitet
@@ -535,10 +544,12 @@ bricht ab (neue ID verwenden).
   (`model_abgleich = zeitstempel_unlesbar`) und werden nie still verworfen.
   Nutzt der Judge einen anderen Provider, den Judge-Schalter auf `False` lassen. Die Mappe wird nicht verändert (I-10).
 
-Funktionsverlust gegenüber `testbench.ipynb`: keine Bedingungsmatrix, kein `rubric-1.0`, kein
-`compare_runs` im Notebook. Diese Funktionen bleiben über Bibliothek und CLI erreichbar.
-Die alten Notebooks `manuelle_runde.ipynb` und `llm_bewertung.ipynb` bleiben bis zum
-Smoke-Test des Nutzers erhalten (Rückbau laut Plan A.7).
+Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine
+Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` im Notebook. Diese
+Funktionen bleiben über Bibliothek und CLI erreichbar.
+Die Legacy-Notebooks `manuelle_runde.ipynb` und `llm_bewertung.ipynb` wurden im
+Rückbau A.7 entfernt; ihre Logik lebt in `evaluation/manual_experiment.py`
+(Tutor-Runde) und `evaluation/manual_judge.py` (Judge-Runde).
 
 ### Manuelle Skala: LLM-Bewertung des Arbeitsbuchs
 
@@ -683,8 +694,8 @@ deaktiviert (`404`). Aktiviert: Evaluation-Credential erforderlich,
 bei fehlendem/falschem Header `X-Evaluation-Token` HTTP 401. Auth-Secret ist
 dasselbe Credential, das der Judge-Key nutzt: **`EVALUATION_LLM_API_KEY`**,
 sonst `TUTOR_LLM_API_KEY` (Fallback wie beim Judge); niemals Credentialwerte
-in Request-URLs, Snapshots oder Notebooks speichern. `llm_bewertung.ipynb`
-setzt die Clientvariable beim Notebookstart automatisch aus der lokalen
+in Request-URLs, Snapshots oder Notebooks speichern. `experiment.ipynb`
+lädt das Client-Credential beim Notebookstart automatisch aus der lokalen
 `code/.env` (`EVALUATION_LLM_API_KEY`, Fallback `TUTOR_LLM_API_KEY`),
 sofern sie nicht bereits in der Umgebung steht; der Wert bleibt unausgegeben.
 Das Provider-Credential im Header ist nur beim lokalen Betrieb vertretbar;

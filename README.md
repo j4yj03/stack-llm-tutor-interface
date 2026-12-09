@@ -232,17 +232,19 @@ Idempotenzprotokoll. Mehrfaches POSTen kann weitere Antworten erzeugen.
 
 ## Forschungsprojekt
 
-Die [Jupyter-Testbench](code/evaluation/notebooks/testbench.ipynb) bietet
-Beispielaufgaben, frei waehlbare Kontextfelder, Tutor-API-Laeufe und die
-Auswertung der Hinweise mit Checks, Bewertungsformularen und Diagrammen.
-Sie startet standardmaessig als Offline-Demo ohne LLM-Aufrufe.
+Das [Experiment-Notebook](code/evaluation/notebooks/experiment.ipynb) deckt
+den manuellen Evaluationszyklus ab (Vorlage → Tutor → Judge → Mensch →
+Ergebnistabelle; Standard Offline-Demo ohne LLM-Aufrufe). Bedingungs-/
+Skriptmatrizen, automatische Checks, neutrale Reviewboegen, Zweitmodellratings
+und Läufe ueber die Tutor-API laufen über Experiment-JSON und CLI
+(`validate`, `plan`, `run --execute-live`, `check`, `review-export`,
+`review-import`, `report`).
 Installation und Forschungsgrenzen: [Evaluationssuite](code/evaluation/README.md).
 
-Aktuelles Design: [eval-protocol-2](docs/evaluation_protocol.md). Default:
-`CASE_SOURCE='tasks'`, vier Taskfehlerfaelle x drei Profile x Levels 0/1 x eine
-Wiederholung = 24 Jobs. Zwei Tasks enthalten 15 authored Antworten zu zwei
-expliziten festen Funktionen, passend zu deren Beispielreferenzen. Sie bleiben
-`draft`, `synthetic_fixture`, Mathematik/Diagnose `pending`, Score/Seed `null`.
+Aktuelles Design: [eval-protocol-2](docs/evaluation_protocol.md). Zwei Tasks
+enthalten 15 authored Antworten zu zwei expliziten festen Funktionen, passend
+zu deren Beispielreferenzen. Sie bleiben `draft`, `synthetic_fixture`,
+Mathematik/Diagnose `pending`, Score/Seed `null`.
 Der aeltere 12-Faelle-/4-Instanzen-Fixturekorpus ist separat.
 
 | Feste Taskinstanz | Funktion | Antworten |
