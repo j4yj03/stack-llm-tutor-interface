@@ -100,9 +100,9 @@ vorlage_neue_runde.xlsx (unveränderlich)
    │  Kopie je EXPERIMENT_ID
    ▼
 runs/manual/<EXPERIMENT_ID>/workbook.xlsx ──► Phase A: Tutor (POST /api/tutor/start je Blatt×Stufe)
-                                          ──► Phase B: Judge (POST /api/evaluation/manual-judge)
-                                          ──► Phase C: Mensch (Spalten E/F in Excel)
-                                          ──► Ergebnistabelle (Judge ↔ Human, je Stufe/Status)
+                                          ──► Phase B: Judge (POST /api/evaluation/judge, rubric="manual-judge-1.1")
+                                          ──► Phase C: Mensch (Summary-Fragebogen M/N → Transfer; Spiegel E7/F7)
+                                          ──► Auswertung (auswertung.ipynb): Judge ↔ Human je Judge-Modell
 
 Pipeline (Teil B) = dasselbe, aber über Matrix {Tutor-Modell × Prompt-Variante × Judge}
    und Schleife: Variante bewerten → Fehlerbild lesen → neue Variante → erneut bewerten.
