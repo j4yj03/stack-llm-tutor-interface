@@ -1,0 +1,1685 @@
+"""Konsolidiertes Experiment der manuellen Skala (Teil A, Revision 5).
+
+Ein Experiment ist ein Ordner `runs/manual/<EXPERIMENT_ID>/` mit einer Kopie der
+Vorlage (`workbook.xlsx`), dem Manifest `experiment.json`, Logs und Backups.
+Die Vorlage selbst wird nie beschrieben, sofern nicht `normalize_template(...,
+write=True)` ausdruecklich ausgefuehrt wird.
+
+Grenzen dieses Moduls:
+- keine direkten Provider-Aufrufe; Tutor-Antworten kommen von `POST /api/tutor/start`,
+  Bewertungen von der geschuetzten Route `/api/evaluation/manual-judge` (ueber
+  `evaluation.manual_judge`);
+- kein Import von `app.main`, keine Datenbank, kein LLM-Client;
+- Live-Aufrufe nur mit `execute_live=True` (das Notebook setzt es nach dem Gate);
+- Human- und Judge-Werte bleiben getrennte Spalten (E/F bzw. G/H), nie gepoolt.
+"""
+
+import csv
+import hashlib
+import json
+import os
+import re
+import shutil
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple
+
+import openpyxl
+import pandas as pd
+from pydantic import BaseModel, ConfigDict, Field
+
+from evaluation.manual_export import ensure_tutor_llm_headers
+from evaluation.manual_judge import (
+    MANUAL_JUDGE_RULE_ID,
+    ManualJudgeError,
+    _default_transport,
+    _parse_context_flags,
+    read_stack_status,
+    run_manual_judge,
+)
+from evaluation.models import PROFILE_FLAG_NAMES
+
+CODE_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = CODE_DIR.parent
+DEFAULT_TEMPLATE = (
+    REPO_ROOT / "docs" / "eval" / "manuell_erstantworten" / "vorlage_neue_runde.xlsx"
+)
+DEFAULT_TASK = CODE_DIR / "tasks" / "ableitung_kettenregel_cos_002.json"
+DEFAULT_HYPOTHESES = (
+    REPO_ROOT / "docs" / "eval" / "kettenregel_klausur2_wise25_26" / "hypothesen.json"
+)
+QUESTION_ID = "ableitung_kettenregel_cos_002"
+SCHEMA_VERSION = "manual-experiment-1"
+EXPERIMENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+SHEET_PATTERN = re.compile(r"R\d{2}")
+STATUS_VALUES = ("Richtig", "Falsch", "Nicht beantwortet")
+MAX_LEVEL_VALUE = 32  # obere Schranke des Schemas; aktive Stufen prueft der Server (Preflight)
+MIN_JUDGE_MAX_TOKENS = 3000  # Befund I-15: Realrunde brauchte 3000 Tokens
+MAX_CONSECUTIVE_ERRORS = 3
+TOKEN_HEADER_ESTIMATED = "Token Antwort (geschätzt)"
+TOKEN_HEADER_MEASURED = "Token Antwort (gemessen)"
+TOKEN_HEADER_MIXED = "Token Antwort (gemischt)"
+LEGACY_TOKEN_HEADERS = ("Token (geschätzt)", "Token (gemessen)", "Token Antwort (geschätzt)",
+                        "Token Antwort (gemessen)", "Token Antwort (gemischt)")
+# Spalte D nach dem Provider-Abgleich: "<Tokens der Anfrage> (€<Kosten>)". Ohne Kostenwert "(€–)".
+MEASURED_TOKEN_PATTERN = re.compile(r"^(\d+) \(€([0-9.]+|–)\)$")
+TUTOR_SYSTEMPROMPT_TITLE = "Tutor LLM Systempromt"
+LEGACY_TUTOR_SYSTEMPROMPT_TITLE = "LLM Systempromt"
+LEVEL_PROMPT_MARKER = "AKTUELLE HILFESTUFE:"
+RULES_PROMPT_MARKER = "ALLGEMEINE REGELN:"
+TUTOR_LOG = "tutor_log.csv"
+JUDGE_LOG = "judge_log.csv"
+PROVIDER_LOG = "provider_usage_log.csv"
+TUTOR_LOG_COLUMNS = [
+    "timestamp_utc", "blatt", "hilfestufe", "outcome", "model_requested",
+    "model_returned", "chat_id", "config_sha256", "antwort_sha256",
+    "http_status", "fehler", "sent_utc",
+]
+
+STANDARD_CONTEXT: Dict[str, bool] = {
+    name: name in {"include_question_text", "include_student_answer"}
+    for name in PROFILE_FLAG_NAMES
+}
+STANDARD_CONTEXT_JSON = json.dumps(STANDARD_CONTEXT, indent=2, ensure_ascii=False)
+
+PostFn = Callable[[str, dict, float], Tuple[Optional[int], Optional[dict], Optional[str]]]
+GetFn = Callable[[str, float], Tuple[Optional[int], Optional[dict], Optional[str]]]
+
+
+class ExperimentError(Exception):
+    """Fehler des manuellen Experiments (Konfiguration, Identitaet, Vorlage, Live-Gate)."""
+
+
+# --------------------------------------------------------------------------
+# Manifest
+# --------------------------------------------------------------------------
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ManifestTemplate(_Strict):
+    path: str
+    sha256: str
+    normalized: bool
+
+
+class ManifestTask(_Strict):
+    path: str
+    sha256: str
+    question_id: str
+
+
+class ManifestHypotheses(_Strict):
+    path: str
+    sha256: str
+
+
+class ManifestSelection(_Strict):
+    sheets: List[str]
+    levels: List[int]
+
+
+class ManifestRequested(_Strict):
+    tutor_model: str = ""
+    judge_model: str = ""
+
+
+class ManifestObserved(_Strict):
+    config_sha256: Optional[str] = None
+    tutor_model: Optional[str] = None
+    manual_judge_rule_id: Optional[str] = None
+    judge_model_configured: Optional[str] = None
+    hint_policy: Optional[dict] = None
+
+
+class ExperimentManifest(_Strict):
+    schema_version: Literal["manual-experiment-1"]
+    experiment_id: str
+    description: str = ""
+    created_utc: str
+    standard_context: Dict[str, bool]
+    standard_context_sha256: str
+    template: ManifestTemplate
+    task: ManifestTask
+    hypotheses: ManifestHypotheses
+    selection: ManifestSelection
+    requested: ManifestRequested
+    observed: ManifestObserved = Field(default_factory=ManifestObserved)
+
+
+# --------------------------------------------------------------------------
+# Hilfsfunktionen
+# --------------------------------------------------------------------------
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def validate_experiment_id(experiment_id: str) -> str:
+    if not isinstance(experiment_id, str) or not EXPERIMENT_ID_PATTERN.fullmatch(experiment_id):
+        raise ExperimentError(
+            "Ungültige EXPERIMENT_ID "
+            + repr(experiment_id)
+            + " (erlaubt: ^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$)"
+        )
+    return experiment_id
+
+
+def experiments_root() -> Path:
+    """Wurzel der Experimente; TUTOR_EVALUATION_RUNS überschreibt den Standardordner."""
+    base = os.environ.get("TUTOR_EVALUATION_RUNS", "").strip()
+    root = Path(base) if base else CODE_DIR / "evaluation" / "runs"
+    return root / "manual"
+
+
+def experiment_dir(experiment_id: str) -> Path:
+    return experiments_root() / validate_experiment_id(experiment_id)
+
+
+def normalize_levels(levels: Sequence[int]) -> List[int]:
+    values = list(levels)
+    if not values:
+        raise ExperimentError("Mindestens eine Hilfestufe ist erforderlich")
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ExperimentError("Hilfestufen müssen ganze Zahlen sein: " + repr(value))
+        if not 0 <= value <= MAX_LEVEL_VALUE:
+            raise ExperimentError("Hilfestufe außerhalb 0..%d: %d" % (MAX_LEVEL_VALUE, value))
+    if len(set(values)) != len(values):
+        raise ExperimentError("Hilfestufen dürfen sich nicht wiederholen: " + repr(values))
+    return sorted(values)
+
+
+# --------------------------------------------------------------------------
+# Vorlage lesen, prüfen, normalisieren
+# --------------------------------------------------------------------------
+
+def read_sheets(workbook) -> Dict[str, dict]:
+    """Liest alle Rxx-Blätter (toleranter Kontextflag-Parser; Fehler als Eintrag)."""
+    sheets: Dict[str, dict] = {}
+    for name in workbook.sheetnames:
+        if not SHEET_PATTERN.fullmatch(name):
+            continue
+        ws = workbook[name]
+        try:
+            context, context_error = _parse_context_flags(ws.cell(row=2, column=3).value), None
+        except ManualJudgeError as error:
+            context, context_error = None, str(error)
+        answer_raw = ws.cell(row=2, column=2).value
+        levels = {}
+        for row in range(7, (ws.max_row or 6) + 1):
+            value = ws.cell(row=row, column=1).value
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            levels[int(value)] = {
+                "row": row,
+                "answer_filled": ws.cell(row=row, column=3).value not in (None, ""),
+            }
+        sheets[name] = {
+            "question_text": ws.cell(row=2, column=1).value,
+            "answer": str(answer_raw).strip() if answer_raw is not None else "",
+            "context": context,
+            "context_error": context_error,
+            "levels": levels,
+        }
+    return sheets
+
+
+def sendable_sheets(sheets: Dict[str, dict]) -> List[str]:
+    return sorted(name for name, entry in sheets.items() if entry["answer"])
+
+
+def nonstandard_sheets(sheets: Dict[str, dict]) -> List[str]:
+    """Sendbare Blätter, deren Kontext nicht exakt dem Standard entspricht."""
+    return [
+        name for name in sendable_sheets(sheets)
+        if sheets[name]["context"] != STANDARD_CONTEXT
+    ]
+
+
+def consistency_problems(workbook, sheets: Dict[str, dict]) -> List[str]:
+    """Strikte Prüfung (A2): Aufgabentext, Antwort Rxx!B2 == Übersicht!C, Status."""
+    problems: List[str] = []
+    sendable = sendable_sheets(sheets)
+    if len({sheets[name]["question_text"] for name in sendable}) > 1:
+        problems.append("Aufgabentext (A2) ist zwischen sendbaren Blättern uneinheitlich")
+    status = read_stack_status(workbook)
+    answers: Dict[str, str] = {}
+    if "Übersicht" in workbook.sheetnames:
+        overview = workbook["Übersicht"]
+        for row in range(2, (overview.max_row or 1) + 1):
+            name = overview.cell(row=row, column=2).value
+            if name:
+                answers[str(name).strip()] = str(overview.cell(row=row, column=3).value or "").strip()
+    for name in sendable:
+        raw = status.get(name, {}).get("status")
+        if raw is None:
+            problems.append(name + ": kein Eintrag in Übersicht")
+        elif raw not in STATUS_VALUES:
+            problems.append(name + ": unbekannter STACK-Status " + repr(raw))
+        if name in answers and answers[name] != sheets[name]["answer"]:
+            problems.append(name + ": Antwort in Übersicht weicht von Rxx!B2 ab")
+    return problems
+
+
+def normalize_template(
+    template_path: Path = DEFAULT_TEMPLATE,
+    *,
+    write: bool = False,
+    backup_dir: Optional[Path] = None,
+) -> dict:
+    """Einmalige Standardisierung der Vorlage (F2, Befunde I-01…I-04).
+
+    Setzt C2 auf den Standardkontext, A6 auf `Hilfestufe` und den Aufgabentext
+    leerer Versuchsblätter auf den Aufgabentext der sendbaren Blätter. Ohne
+    `write=True` wird nichts geschrieben (Trockenlauf mit Diff). Mit Schreiben
+    einmal Backup. Ausgabezellen, Übersicht, Hilfestufen und Antworten bleiben.
+    """
+    template_path = Path(template_path)
+    if not template_path.is_file():
+        raise ExperimentError("Vorlage fehlt: " + str(template_path))
+    sha_before = sha256_file(template_path)
+    workbook = openpyxl.load_workbook(template_path)
+    sheets = read_sheets(workbook)
+    sendable = sendable_sheets(sheets)
+    if not sendable:
+        raise ExperimentError("Kein sendbares Rxx-Blatt in der Vorlage")
+    reference_questions = {sheets[name]["question_text"] for name in sendable}
+    if len(reference_questions) != 1:
+        raise ExperimentError("Aufgabentext der sendbaren Blätter ist uneinheitlich; nicht normalisiert")
+    reference_question = reference_questions.pop()
+    changes: List[dict] = []
+
+    def _set(ws, sheet_name: str, row: int, column: int, value) -> None:
+        old = ws.cell(row=row, column=column).value
+        if old != value:
+            changes.append({
+                "blatt": sheet_name,
+                "zelle": ws.cell(row=row, column=column).coordinate,
+                "alt": old,
+                "neu": value,
+            })
+            ws.cell(row=row, column=column, value=value)
+
+    for name, entry in sheets.items():
+        ws = workbook[name]
+        _set(ws, name, 2, 3, STANDARD_CONTEXT_JSON)
+        _set(ws, name, 6, 1, "Hilfestufe")
+        if not entry["answer"]:
+            _set(ws, name, 2, 1, reference_question)
+        elif entry["question_text"] != reference_question:
+            raise ExperimentError(
+                name + ": Aufgabentext weicht ab; nicht automatisch normalisiert"
+            )
+
+    result = {
+        "template": str(template_path),
+        "sha256_before": sha_before,
+        "changes": changes,
+        "written": False,
+        "sha256_after": None,
+    }
+    if write and changes:
+        target_dir = Path(backup_dir) if backup_dir else template_path.parent
+        target_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        backup = target_dir / (template_path.stem + ".backup-" + stamp + ".xlsx")
+        if backup.exists():
+            raise ExperimentError("Backup existiert bereits: " + str(backup))
+        shutil.copy2(template_path, backup)
+        workbook.save(template_path)
+        result["written"] = True
+        result["backup"] = str(backup)
+        result["sha256_after"] = sha256_file(template_path)
+    return result
+
+
+# --------------------------------------------------------------------------
+# Experiment anlegen, prüfen, Manifest
+# --------------------------------------------------------------------------
+
+def format_measured_tokens(tokens: int, cost_eur: Optional[float]) -> str:
+    """Spaltenwert nach dem Provider-Abgleich: Tokens der Anfrage und EUR in Klammern."""
+    cost_text = "€" + format(float(cost_eur), ".6f") if cost_eur is not None else "€–"
+    return str(int(tokens)) + " (" + cost_text + ")"
+
+
+def parse_measured_tokens(value) -> Optional[Tuple[int, Optional[float]]]:
+    """(Tokens, Kosten oder None) aus einem gemessenen Spaltenwert; sonst None."""
+    if not isinstance(value, str):
+        return None
+    match = MEASURED_TOKEN_PATTERN.fullmatch(value.strip())
+    if not match:
+        return None
+    cost = None if match.group(2) == "–" else float(match.group(2))
+    return int(match.group(1)), cost
+
+
+def _refresh_token_header(ws) -> str:
+    """Setzt D6 passend zum Inhalt der Stufenzeilen: gemessen, geschätzt oder gemischt."""
+    measured = estimated = False
+    for row in range(7, (ws.max_row or 6) + 1):
+        value = ws.cell(row=row, column=4).value
+        if parse_measured_tokens(value) is not None:
+            measured = True
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            estimated = True
+    if measured and estimated:
+        title = TOKEN_HEADER_MIXED
+    elif measured:
+        title = TOKEN_HEADER_MEASURED
+    elif estimated:
+        title = TOKEN_HEADER_ESTIMATED
+    else:
+        return str(ws.cell(row=6, column=4).value or "")
+    ws.cell(row=6, column=4, value=title)
+    return title
+
+
+def prepare_experiment_headers(workbook) -> None:
+    """Titel E1/F1/G1/H1 ergänzen; D6 eindeutig benennen (I-10). Keine Werte in E2."""
+    ensure_tutor_llm_headers(workbook, None)
+    for name in workbook.sheetnames:
+        if not SHEET_PATTERN.fullmatch(name):
+            continue
+        cell = workbook[name].cell(row=6, column=4)
+        if cell.value in (None, "") or cell.value in LEGACY_TOKEN_HEADERS:
+            cell.value = TOKEN_HEADER_ESTIMATED
+
+
+def _resolve_selection(sheets: Dict[str, dict], requested: Sequence[str]) -> List[str]:
+    sendable = sendable_sheets(sheets)
+    if not requested:
+        return sendable
+    unknown = [name for name in requested if name not in sheets]
+    if unknown:
+        raise ExperimentError("Unbekannte Blätter: " + ", ".join(unknown))
+    not_sendable = [name for name in requested if name not in sendable]
+    if not_sendable:
+        raise ExperimentError("Nicht sendbare Blätter (leere Antwort): " + ", ".join(not_sendable))
+    return sorted(set(requested))
+
+
+def _standard_context_sha() -> str:
+    return _sha256_text(json.dumps(STANDARD_CONTEXT, sort_keys=True, ensure_ascii=False))
+
+
+def _identity_differences(manifest: ExperimentManifest, current: dict) -> List[str]:
+    diffs = []
+    pairs = [
+        ("Auswahl Blätter", manifest.selection.sheets, current["sheets"]),
+        ("Auswahl Stufen", manifest.selection.levels, current["levels"]),
+        ("Vorlagen-Hash", manifest.template.sha256, current["template_sha256"]),
+        ("Aufgaben-Hash", manifest.task.sha256, current["task_sha256"]),
+        ("Hypothesen-Hash", manifest.hypotheses.sha256, current["hypotheses_sha256"]),
+        ("Standardkontext", manifest.standard_context_sha256, current["standard_sha256"]),
+        ("Tutor-Modell (angefordert)", manifest.requested.tutor_model, current["tutor_model"]),
+    ]
+    for label, old, new in pairs:
+        if old != new:
+            diffs.append(label + ": gespeichert " + repr(old) + ", aktuell " + repr(new))
+    return diffs
+
+
+def init_experiment(
+    experiment_id: str,
+    *,
+    description: str = "",
+    tutor_model: str = "",
+    levels: Sequence[int] = (0,),
+    sheets: Sequence[str] = (),
+    template_path: Path = DEFAULT_TEMPLATE,
+    task_path: Path = DEFAULT_TASK,
+    hypotheses_path: Path = DEFAULT_HYPOTHESES,
+) -> dict:
+    """Neues Experiment anlegen oder ein vorhandenes fortsetzen (Identität prüfen).
+
+    Schreibt nur in den Experimentordner. Die Vorlage wird nie verändert.
+    """
+    directory = experiment_dir(experiment_id)
+    levels = normalize_levels(levels)
+    template_path = Path(template_path)
+    task_path = Path(task_path)
+    hypotheses_path = Path(hypotheses_path)
+    workbook_path = directory / "workbook.xlsx"
+    manifest_path = directory / "experiment.json"
+
+    if not directory.exists():
+        if not template_path.is_file():
+            raise ExperimentError(
+                "Vorlage fehlt: " + str(template_path)
+                + ". Erzeugungsweg: cases-from-export → manual-export (siehe code/evaluation/README.md)."
+            )
+        workbook = openpyxl.load_workbook(template_path)
+        sheets_data = read_sheets(workbook)
+        bad = nonstandard_sheets(sheets_data)
+        if bad:
+            raise ExperimentError(
+                "Vorlage nicht standardisiert (Blätter: " + ", ".join(bad)
+                + "). Notebook-Zelle 'Vorlage normalisieren' zuerst im Trockenlauf prüfen."
+            )
+        problems = consistency_problems(workbook, sheets_data)
+        if problems:
+            raise ExperimentError("Konsistenzprüfung der Vorlage fehlgeschlagen: " + "; ".join(problems))
+        selection = _resolve_selection(sheets_data, sheets)
+        directory.mkdir(parents=True)
+        (directory / "backups").mkdir()
+        (directory / "derived").mkdir()
+        shutil.copy2(template_path, workbook_path)
+        copy = openpyxl.load_workbook(workbook_path)
+        prepare_experiment_headers(copy)
+        copy.save(workbook_path)
+        manifest = ExperimentManifest(
+            schema_version=SCHEMA_VERSION,
+            experiment_id=experiment_id,
+            description=description,
+            created_utc=_utc_now(),
+            standard_context=dict(STANDARD_CONTEXT),
+            standard_context_sha256=_standard_context_sha(),
+            template=ManifestTemplate(
+                path=str(template_path), sha256=sha256_file(template_path), normalized=True
+            ),
+            task=ManifestTask(
+                path=str(task_path), sha256=sha256_file(task_path), question_id=QUESTION_ID
+            ),
+            hypotheses=ManifestHypotheses(
+                path=str(hypotheses_path), sha256=sha256_file(hypotheses_path)
+            ),
+            selection=ManifestSelection(sheets=selection, levels=levels),
+            requested=ManifestRequested(tutor_model=tutor_model or "", judge_model=""),
+        )
+        write_manifest(directory, manifest)
+        return {"created": True, "directory": str(directory), "workbook": str(workbook_path),
+                "manifest": manifest, "selection": selection, "levels": levels}
+
+    manifest = load_manifest(directory)
+    if not workbook_path.is_file():
+        raise ExperimentError("Experiment ohne workbook.xlsx: " + str(directory))
+    copy = openpyxl.load_workbook(workbook_path)
+    sheets_data = read_sheets(copy)
+    bad = nonstandard_sheets(sheets_data)
+    if bad:
+        raise ExperimentError("Experiment-Mappe nicht standardisiert: " + ", ".join(bad))
+    selection = _resolve_selection(sheets_data, sheets)
+    current = {
+        "sheets": selection,
+        "levels": levels,
+        "template_sha256": sha256_file(template_path) if template_path.is_file() else None,
+        "task_sha256": sha256_file(task_path),
+        "hypotheses_sha256": sha256_file(hypotheses_path),
+        "standard_sha256": _standard_context_sha(),
+        "tutor_model": tutor_model or "",
+    }
+    diffs = _identity_differences(manifest, current)
+    if diffs:
+        raise ExperimentError(
+            "Experiment " + experiment_id + " existiert mit anderer Konfiguration — "
+            + "neue EXPERIMENT_ID verwenden:\n  - " + "\n  - ".join(diffs)
+        )
+    if description and description != manifest.description:
+        manifest.description = description
+        write_manifest(directory, manifest)
+    return {"created": False, "directory": str(directory), "workbook": str(workbook_path),
+            "manifest": manifest, "selection": selection, "levels": levels}
+
+
+def load_manifest(directory: Path) -> ExperimentManifest:
+    path = Path(directory) / "experiment.json"
+    if not path.is_file():
+        raise ExperimentError("Kein Manifest in " + str(directory))
+    try:
+        return ExperimentManifest.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    except (ValueError, json.JSONDecodeError) as error:
+        raise ExperimentError("Manifest ungültig: " + str(error)) from error
+
+
+def write_manifest(directory: Path, manifest: ExperimentManifest) -> None:
+    path = Path(directory) / "experiment.json"
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(
+        json.dumps(manifest.model_dump(), ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+
+
+def describe_plan(
+    *,
+    template_path: Path = DEFAULT_TEMPLATE,
+    sheets: Sequence[str] = (),
+    levels: Sequence[int] = (0,),
+    replace: bool = False,
+) -> dict:
+    """Offline-Vorschau ohne Schreibzugriff: Vorlagenstatus und Planmatrix."""
+    levels = normalize_levels(levels)
+    template_path = Path(template_path)
+    if not template_path.is_file():
+        return {"template_found": False, "template": str(template_path), "rows": []}
+    workbook = openpyxl.load_workbook(template_path)
+    sheets_data = read_sheets(workbook)
+    bad = nonstandard_sheets(sheets_data)
+    problems = consistency_problems(workbook, sheets_data)
+    selection = _resolve_selection(sheets_data, sheets)
+    return {
+        "template_found": True,
+        "template": str(template_path),
+        "template_sha256": sha256_file(template_path),
+        "standard": not bad,
+        "nonstandard_sheets": bad,
+        "consistency_problems": problems,
+        "rows": plan_tutor_rows(sheets_data, selection, levels, replace),
+    }
+
+
+def plan_tutor_rows(
+    sheets_data: Dict[str, dict], selected: Sequence[str], levels: Sequence[int], replace: bool
+) -> List[dict]:
+    rows = []
+    for name in selected:
+        entry = sheets_data[name]
+        for level in levels:
+            info = entry["levels"].get(level)
+            if info is None:
+                status = "fehlende_stufenzeile"
+            elif not entry["answer"]:
+                status = "übersprungen_leer"
+            elif info["answer_filled"] and not replace:
+                status = "übersprungen_gefüllt"
+            else:
+                status = "senden"
+            rows.append({"blatt": name, "stufe": level, "status": status})
+    return rows
+
+
+# --------------------------------------------------------------------------
+# Tutor-Runde
+# --------------------------------------------------------------------------
+
+def estimate_tokens(text: Optional[str]) -> Optional[int]:
+    """Grobe Schätzung der Antwort: rund 4 Zeichen je Token (nur Antworttext)."""
+    value = (text or "").strip()
+    if not value:
+        return None
+    return max(1, round(len(value) / 4))
+
+
+def build_tutor_payload(entry: dict, level: int, tutor_model: str = "") -> dict:
+    payload = {
+        "stack": {
+            "question_id": QUESTION_ID,
+            "question_text": entry["question_text"],
+            "student_answer": entry["answer"],
+            "diagnosis_code": None,
+            "diagnosis_source": None,
+            "prt_feedback": None,
+            "score": None,
+            "seed": None,
+            "learning_goals": [],
+            "math_rules": [],
+            "solution_steps": [],
+            "final_answer": None,
+        },
+        "chat_id": None,
+        "user_message": None,
+        "hint_level": int(level),
+        "context_options": dict(entry["context"]),
+    }
+    if tutor_model:
+        payload["model"] = tutor_model
+    return payload
+
+
+def _system_prompt(response: dict) -> Optional[str]:
+    for message in (response or {}).get("prompt_messages") or []:
+        if isinstance(message, dict) and message.get("role") == "system":
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                return content
+    return None
+
+
+def split_system_prompt(content: Optional[str], level: int, extra_rules: Optional[dict]) -> Tuple[Optional[str], Optional[str]]:
+    """Teilt den beobachteten Systemprompt in Basisanteil (D2) und Stufenanteil (B).
+
+    Stufenabhängig sind: der AKTUELLE-HILFESTUFE-Block, Wortlimit- und
+    Diagnosephasen-Regel sowie `TUTOR_EXTRA_RULES` für genau diese Stufe.
+    Regeln für `all` bleiben im Basisanteil. Ohne Marker: alles Basis.
+    """
+    if not content:
+        return None, None
+    text = str(content)
+    level_chunks: List[str] = []
+    start = text.find(LEVEL_PROMPT_MARKER)
+    if start != -1:
+        end = text.find(RULES_PROMPT_MARKER, start)
+        end = len(text) if end == -1 else end
+        level_chunks.append(text[start:end].rstrip())
+        if end < len(text):
+            text = text[:start].rstrip() + "\n\n" + text[end:].lstrip("\n")
+        else:
+            text = text[:start].rstrip()
+    level_extra = set((extra_rules or {}).get(str(level), []))
+    kept_lines = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("- Verwende hoechstens ") and stripped.endswith(" Woerter."):
+            level_chunks.append(stripped[2:])
+            continue
+        if stripped.startswith("- Formuliere in der Diagnosephase genau eine kurze"):
+            level_chunks.append(stripped[2:])
+            continue
+        if level_extra and stripped[2:] in level_extra and stripped.startswith("- "):
+            level_chunks.append(stripped[2:])
+            continue
+        kept_lines.append(line)
+    base = "\n".join(kept_lines).strip()
+    level_text = "\n".join(level_chunks).strip()
+    return (base or None), (level_text or None)
+
+
+def _find_level_row(ws, level: int) -> Optional[int]:
+    for row in range(7, (ws.max_row or 6) + 1):
+        value = ws.cell(row=row, column=1).value
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and int(value) == level:
+            return row
+    return None
+
+
+def _set_tutor_alias(ws, alias: str, sheet_name: str) -> None:
+    """E2 nur setzen, wenn leer oder identisch; Abweichung ist ein Fehler (I-06/I-07)."""
+    current = ws.cell(row=2, column=5).value
+    if current in (None, ""):
+        ws.cell(row=2, column=5, value=alias)
+    elif str(current) != alias:
+        raise ExperimentError(
+            "Tutor-Modell von " + sheet_name + " ist " + repr(current)
+            + ", Antwort stammt von " + repr(alias)
+        )
+
+
+def _write_base_prompt(ws, sheet_name: str, base: str) -> None:
+    title = ws.cell(row=1, column=4)
+    if title.value in (None, "", LEGACY_TUTOR_SYSTEMPROMPT_TITLE, TUTOR_SYSTEMPROMPT_TITLE):
+        title.value = TUTOR_SYSTEMPROMPT_TITLE
+    value = ws.cell(row=2, column=4)
+    if value.value in (None, ""):
+        value.value = base
+    elif value.value != base:
+        raise ExperimentError(
+            "Basisprompt (D2) von " + sheet_name + " weicht von der beobachteten Konfiguration ab"
+        )
+
+
+# Sitzungsregister: Mappenpfad -> Sicherungskopie. Tutor-, Judge- und Provider-Schritte
+# teilen es, damit eine Sitzung genau EINE Sicherung je Mappe erzeugt (I-05).
+_SESSION_BACKUPS: Dict[str, str] = {}
+
+
+def _session_key(workbook_path: Path) -> str:
+    return str(Path(workbook_path).resolve())
+
+
+def session_backup_path(workbook_path: Path) -> Optional[str]:
+    return _SESSION_BACKUPS.get(_session_key(workbook_path))
+
+
+def session_backup(workbook_path: Path, backup_dir: Path, enabled: bool = True) -> Optional[Path]:
+    """Genau eine Sicherungskopie je Sitzung und Mappe, vor dem ersten Schreiben."""
+    key = _session_key(workbook_path)
+    if not enabled or key in _SESSION_BACKUPS:
+        return None
+    workbook_path = Path(workbook_path)
+    backup_dir = Path(backup_dir)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    target = backup_dir / (workbook_path.stem + ".backup-" + stamp + ".xlsx")
+    counter = 1
+    while target.exists():
+        target = backup_dir / (workbook_path.stem + ".backup-" + stamp + "-" + str(counter) + ".xlsx")
+        counter += 1
+    shutil.copy2(workbook_path, target)
+    _SESSION_BACKUPS[key] = str(target)
+    return target
+
+
+def _append_csv(path: Path, columns: List[str], row: dict) -> None:
+    """Hängt eine Logzeile an; `timestamp_utc` wird beim Schreiben gesetzt (Provider-Zuordnung).
+
+    Existiert die Datei, bleibt ihr Kopf maßgeblich: Spalten einer älteren Datei werden
+    weiterhin in ihrer Reihenfolge geschrieben, neue Spalten erscheinen nur in neuen Dateien.
+    So verschieben sich Werte nie gegenüber dem Kopf.
+    """
+    row = dict(row)
+    if "timestamp_utc" in columns and not row.get("timestamp_utc"):
+        row["timestamp_utc"] = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    if path.exists():
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            header = next(csv.reader(handle, delimiter=";"), None) or columns
+        with path.open("a", encoding="utf-8-sig", newline="") as handle:
+            csv.writer(handle, delimiter=";").writerow([row.get(column, "") for column in header])
+        return
+    with path.open("a", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle, delimiter=";")
+        writer.writerow(columns)
+        writer.writerow([row.get(column, "") for column in columns])
+
+
+def _append_jsonl(path: Path, record: dict) -> None:
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def _write_tutor_answer(
+    workbook_path: Path,
+    sheet_name: str,
+    level: int,
+    response: dict,
+    *,
+    backup_dir: Path,
+    make_backup: bool,
+    replace: bool,
+) -> dict:
+    """Schreibt Antwort, Stufenprompt, Basisprompt, Schätzung und Alias (frisch geladen)."""
+    workbook = openpyxl.load_workbook(workbook_path)
+    ws = workbook[sheet_name]
+    row = _find_level_row(ws, level)
+    if row is None:
+        raise ExperimentError("Stufenzeile fehlt: " + sheet_name + " Stufe " + str(level))
+    current = ws.cell(row=row, column=3).value
+    if current not in (None, "") and not replace:
+        raise ExperimentError("Antwortzelle gefüllt (kein Ersetzen): " + sheet_name + "-L" + str(level))
+    hint = str(response.get("hint") or "").strip()
+    extra = ((response.get("configuration") or {}).get("tutor_rules") or {}).get("extra_rules")
+    base, level_prompt = split_system_prompt(_system_prompt(response), level, extra)
+    if base:
+        _write_base_prompt(ws, sheet_name, base)
+    if level_prompt:
+        ws.cell(row=row, column=2, value=level_prompt)
+    ws.cell(row=row, column=3, value=hint)
+    ws.cell(row=row, column=4, value=estimate_tokens(hint))
+    _refresh_token_header(ws)
+    alias = response.get("model")
+    if alias:
+        _set_tutor_alias(ws, str(alias), sheet_name)
+    session_backup(workbook_path, backup_dir, make_backup)
+    workbook.save(workbook_path)
+    return {"zeile": row, "model": alias}
+
+
+def run_tutor_round(
+    directory: Path,
+    *,
+    base_url: str,
+    execute_live: bool,
+    confirm_isolated_tutor: bool,
+    levels: Optional[Sequence[int]] = None,
+    sheets: Optional[Sequence[str]] = None,
+    limit: Optional[int] = None,
+    replace: bool = False,
+    make_backup: bool = True,
+    timeout: float = 420.0,
+    post: Optional[PostFn] = None,
+    get: Optional[GetFn] = None,
+    progress: Optional[Callable[[dict], None]] = None,
+) -> dict:
+    """Tutor-Runde: POST /api/tutor/start je Blatt × Stufe, sequentiell.
+
+    Ohne `execute_live` und ohne `confirm_isolated_tutor` wird nichts gesendet.
+    429 und Transportfehler brechen ab; nach MAX_CONSECUTIVE_ERRORS Fehlern in
+    Folge ebenfalls. Erfolgreiche Antworten gehen in `tutor_responses.jsonl`.
+    """
+    if not execute_live:
+        raise ExperimentError("Tutor-Runde ohne execute_live=True nicht erlaubt")
+    if not confirm_isolated_tutor:
+        raise ExperimentError(
+            "Live erfordert CONFIRM_ISOLATED_TUTOR=True (Tutor mit eigener Datenbank; I-17)"
+        )
+    directory = Path(directory)
+    manifest = load_manifest(directory)
+    workbook_path = directory / "workbook.xlsx"
+    selected_levels = normalize_levels(levels if levels is not None else manifest.selection.levels)
+    if not set(selected_levels) <= set(manifest.selection.levels):
+        raise ExperimentError("Stufen müssen Teilmenge der Experimentauswahl sein")
+    workbook = openpyxl.load_workbook(workbook_path)
+    sheets_data = read_sheets(workbook)
+    selected = _resolve_selection(sheets_data, sheets or manifest.selection.sheets)
+    if not set(selected) <= set(manifest.selection.sheets):
+        raise ExperimentError("Blätter müssen Teilmenge der Experimentauswahl sein")
+    plan = [row for row in plan_tutor_rows(sheets_data, selected, selected_levels, replace)
+            if row["status"] == "senden"]
+    missing = [row for row in plan_tutor_rows(sheets_data, selected, selected_levels, replace)
+               if row["status"] == "fehlende_stufenzeile"]
+    if missing:
+        raise ExperimentError("Fehlende Stufenzeilen: " + ", ".join(
+            row["blatt"] + "-L" + str(row["stufe"]) for row in missing))
+    if limit is not None:
+        plan = plan[:limit]
+
+    # Preflight: Health-Identität, Drift gegen das Manifest.
+    status, body, error = (get or _default_get)(base_url.rstrip("/") + "/health", timeout)
+    if status != 200 or not isinstance(body, dict) or not body.get("config_sha256"):
+        raise ExperimentError("Tutor nicht erreichbar oder ohne config_sha256 (HTTP " + repr(status) + ")")
+    if manifest.observed.config_sha256 and manifest.observed.config_sha256 != body["config_sha256"]:
+        raise ExperimentError(
+            "Konfigurationsdrift: Experiment erwartet " + manifest.observed.config_sha256
+            + ", Server meldet " + body["config_sha256"] + " — neue EXPERIMENT_ID verwenden"
+        )
+    if manifest.observed.config_sha256 is None:
+        manifest.observed.config_sha256 = body["config_sha256"]
+        manifest.observed.hint_policy = body.get("hint_policy")
+        write_manifest(directory, manifest)
+
+    post = post or _default_post
+    url = base_url.rstrip("/") + "/api/tutor/start"
+    batch_start_utc = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    backup_dir = directory / "backups"
+    summary = {"batch_start_utc": batch_start_utc, "geplant": len(plan), "geschrieben": 0, "fehler": 0, "übersprungen": 0,
+               "abbruch": None, "config_sha256": manifest.observed.config_sha256,
+               "tutor_modell": manifest.observed.tutor_model}
+    consecutive = 0
+    log_path = directory / TUTOR_LOG
+    responses_path = directory / "tutor_responses.jsonl"
+    requested_model = manifest.requested.tutor_model or None
+
+    for item in plan:
+        sheet_name, level = item["blatt"], item["stufe"]
+        payload = build_tutor_payload(sheets_data[sheet_name], level, requested_model or "")
+        label = {"blatt": sheet_name, "hilfestufe": level, "model_requested": requested_model or ""}
+        sent_utc = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        status, body, error = post(url, payload, timeout)
+        received_utc = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        if status is None:
+            _append_csv(log_path, TUTOR_LOG_COLUMNS, {**label, "outcome": "transport_" + str(error),
+                                                       "fehler": str(error)})
+            summary["abbruch"] = "transport"
+            break
+        if status == 429:
+            _append_csv(log_path, TUTOR_LOG_COLUMNS, {**label, "outcome": "rate_limited",
+                                                       "http_status": 429})
+            summary["abbruch"] = "rate_limited"
+            break
+        if status != 200 or not isinstance(body, dict) or not str(body.get("hint") or "").strip():
+            consecutive += 1
+            summary["fehler"] += 1
+            _append_csv(log_path, TUTOR_LOG_COLUMNS, {
+                **label, "outcome": "error", "http_status": status,
+                "fehler": "HTTP " + str(status) if status != 200 else "leere Antwort"})
+            if consecutive >= MAX_CONSECUTIVE_ERRORS:
+                summary["abbruch"] = "consecutive_errors"
+                break
+            continue
+        if body.get("config_sha256") != manifest.observed.config_sha256:
+            _append_csv(log_path, TUTOR_LOG_COLUMNS, {**label, "outcome": "config_drift",
+                                                       "config_sha256": body.get("config_sha256") or ""})
+            summary["abbruch"] = "config_drift"
+            break
+        observed_model = body.get("model")
+        if manifest.observed.tutor_model is None and observed_model:
+            manifest.observed.tutor_model = str(observed_model)
+            write_manifest(directory, manifest)
+        if manifest.observed.tutor_model and observed_model != manifest.observed.tutor_model:
+            _append_csv(log_path, TUTOR_LOG_COLUMNS, {**label, "outcome": "alias_conflict",
+                                                       "model_returned": str(observed_model or "")})
+            summary["abbruch"] = "alias_conflict"
+            break
+        try:
+            written = _write_tutor_answer(
+                workbook_path, sheet_name, level, body,
+                backup_dir=backup_dir,
+                make_backup=make_backup, replace=replace,
+            )
+        except ExperimentError as error:
+            _append_csv(log_path, TUTOR_LOG_COLUMNS, {**label, "outcome": "write_error",
+                                                       "fehler": str(error)[:300]})
+            summary["abbruch"] = "write_error"
+            break
+        consecutive = 0
+        summary["geschrieben"] += 1
+        hint = str(body["hint"]).strip()
+        _append_csv(log_path, TUTOR_LOG_COLUMNS, {
+            **label, "timestamp_utc": received_utc, "sent_utc": sent_utc, "outcome": "written",
+            "model_returned": str(observed_model or ""),
+            "chat_id": body.get("chat_id") or "", "config_sha256": body.get("config_sha256") or "",
+            "antwort_sha256": _sha256_text(hint), "http_status": 200,
+        })
+        _append_jsonl(responses_path, {
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "blatt": sheet_name,
+            "hilfestufe": level,
+            "zeile": written["zeile"],
+            "model_requested": requested_model,
+            "model_returned": observed_model,
+            "hint_sha256": _sha256_text(hint),
+            "tokens_estimated_answer": estimate_tokens(hint),
+            "tokens_measured_total": None,
+            "response": body,
+        })
+        if progress:
+            progress({"blatt": sheet_name, "stufe": level, "outcome": "written",
+                      "zeile": written["zeile"], "hint": hint})
+
+    summary["backup"] = session_backup_path(workbook_path)
+    summary["übersprungen"] = sum(1 for row in plan_tutor_rows(sheets_data, selected, selected_levels, replace)
+                                  if row["status"] != "senden")
+    summary["tutor_modell"] = manifest.observed.tutor_model
+    return summary
+
+
+def _default_get(url: str, timeout: float) -> Tuple[Optional[int], Optional[dict], Optional[str]]:
+    import requests
+
+    try:
+        response = requests.get(url, timeout=timeout, verify=True, allow_redirects=False)
+    except requests.Timeout:
+        return None, None, "timeout"
+    except requests.RequestException:
+        return None, None, "request"
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    return response.status_code, body, None
+
+
+def _default_post(url: str, payload: dict, timeout: float) -> Tuple[Optional[int], Optional[dict], Optional[str]]:
+    import requests
+
+    try:
+        response = requests.post(url, json=payload, timeout=timeout, verify=True, allow_redirects=False)
+    except requests.Timeout:
+        return None, None, "timeout"
+    except requests.ConnectionError:
+        return None, None, "connection"
+    except requests.RequestException:
+        return None, None, "request"
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    return response.status_code, body, None
+
+
+# --------------------------------------------------------------------------
+# Judge-Runde (Wrapper um evaluation.manual_judge)
+# --------------------------------------------------------------------------
+
+def run_judge_round(
+    directory: Path,
+    *,
+    base_url: str,
+    execute_live: bool,
+    judge_model: str = "",
+    limit: Optional[int] = None,
+    overwrite: bool = False,
+    make_backup: bool = True,
+    timeout: float = 420.0,
+    transport=None,
+    skip_review_ids: Optional[set] = None,
+) -> dict:
+    """Judge-Runde über die bestehende manuelle-Skala-Bibliothek.
+
+    Offline (execute_live=False) ist das reine Lesen: keine Mappenänderung.
+    Live: Konfigurationsdrift gegen das Manifest blockiert vor jedem Schreiben.
+    """
+    directory = Path(directory)
+    manifest = load_manifest(directory)
+    workbook_path = directory / "workbook.xlsx"
+    key = _session_key(workbook_path)
+    batch_start_utc = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    result = run_manual_judge(
+        workbook_path=workbook_path,
+        task_path=Path(manifest.task.path),
+        hypotheses_path=Path(manifest.hypotheses.path),
+        base_url=base_url,
+        limit=limit,
+        overwrite=overwrite,
+        make_backup=make_backup and key not in _SESSION_BACKUPS,
+        execute_live=execute_live,
+        timeout=timeout,
+        transport=transport,
+        log_path=directory / JUDGE_LOG,
+        skip_review_ids=skip_review_ids,
+        judge_model=judge_model or None,
+        backup_dir=directory / "backups",
+        expected_config_sha256=manifest.observed.config_sha256,
+    )
+    if result.get("backup"):
+        _SESSION_BACKUPS[key] = result["backup"]
+    result["batch_start_utc"] = batch_start_utc
+    if execute_live and manifest.observed.config_sha256 is None and result.get("config_sha256"):
+        manifest.observed.config_sha256 = result["config_sha256"]
+        manifest.observed.manual_judge_rule_id = result.get("judge_rule")
+        manifest.observed.judge_model_configured = result.get("judge_model_configured")
+        write_manifest(directory, manifest)
+    return result
+
+
+def preflight_judge(base_url: str, timeout: float = 30.0, transport=None) -> dict:
+    """Geschützte Judge-Konfiguration lesen und prüfen (Anzeige im Notebook, keine Schreibzugriffe)."""
+    dispatch = transport or _default_transport
+    status, body, _error, detail = dispatch(
+        "GET", base_url.rstrip("/") + "/api/evaluation/config", None, timeout
+    )
+    if status != 200 or not isinstance(body, dict):
+        raise ExperimentError(
+            "Geschützte Konfiguration nicht lesbar (HTTP " + repr(status) + "): " + (detail or "")
+        )
+    max_tokens = (body.get("judge_parameters") or {}).get("max_tokens")
+    return {
+        "config_sha256": body.get("config_sha256"),
+        "manual_judge_rule_id": body.get("manual_judge_rule_id"),
+        "judge_model_configured": body.get("judge_model"),
+        "judge_max_tokens": max_tokens,
+        "max_tokens_ok": isinstance(max_tokens, int) and max_tokens >= MIN_JUDGE_MAX_TOKENS,
+        "tutor_model": ((body.get("configuration") or {}).get("generation") or {}).get("model"),
+    }
+
+
+# --------------------------------------------------------------------------
+# Provider-Abgleich (nur Bericht in CSV; keine Schreibvorgänge in die Mappe, I-10)
+# --------------------------------------------------------------------------
+
+PROVIDER_LOGS_PATH = "/manage/logs"
+PROVIDER_MAX_RANGE_HOURS = 24
+PROVIDER_MATCH_WINDOW_SECONDS = 2.0  # Toleranz um das Intervall [Sendezeit, Empfangszeit]
+PROVIDER_MAX_PAGES = 20
+
+
+def provider_settings() -> Tuple[Optional[str], Optional[str], str]:
+    """(URL, Token, Herkunft) aus Umgebung oder code/.env; Token nie ausgegeben."""
+    values: Dict[str, Tuple[str, str]] = {}
+    env_file = CODE_DIR / ".env"
+    file_values: Dict[str, str] = {}
+    if env_file.exists():
+        try:
+            from dotenv import dotenv_values
+
+            file_values = {key: value for key, value in dotenv_values(env_file).items() if value}
+        except ImportError:
+            file_values = {}
+    for key in ("PROVIDER_MANAGEMENT_API_URL", "PROVIDER_MANAGEMENT_API_TOKEN"):
+        env_value = os.getenv(key, "").strip()
+        if env_value:
+            values[key] = (env_value, "Umgebung")
+        elif file_values.get(key, "").strip():
+            values[key] = (file_values[key].strip(), "code/.env")
+    missing = [key for key in ("PROVIDER_MANAGEMENT_API_URL", "PROVIDER_MANAGEMENT_API_TOKEN") if key not in values]
+    if missing:
+        return None, None, "fehlende Konfiguration: " + ", ".join(missing)
+    url = values["PROVIDER_MANAGEMENT_API_URL"][0].rstrip("/")
+    if not url.startswith("https://"):
+        return None, None, "PROVIDER_MANAGEMENT_API_URL muss https verwenden"
+    return url, values["PROVIDER_MANAGEMENT_API_TOKEN"][0], "Quelle: " + ", ".join(
+        sorted({source for _value, source in values.values()}))
+
+
+def parse_provider_range(range_text: str) -> timedelta:
+    match = re.fullmatch(r"(\d+)(m|h)", str(range_text).strip())
+    if not match:
+        raise ExperimentError("PROVIDER_LOG_RANGE muss wie '90m' oder '24h' aufgebaut sein")
+    amount = int(match.group(1))
+    span = timedelta(minutes=amount) if match.group(2) == "m" else timedelta(hours=amount)
+    if span <= timedelta(0) or span > timedelta(hours=PROVIDER_MAX_RANGE_HOURS):
+        raise ExperimentError("PROVIDER_LOG_RANGE zwischen 1 Minute und 24 Stunden")
+    return span
+
+
+_ISO_TIMESTAMP = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?\s*(Z|[+-]\d{2}:?\d{2})?$"
+)
+
+
+def _parse_provider_timestamp(raw) -> Optional[datetime]:
+    """ISO-Zeitstempel der Provider-API als UTC-Datetime, sonst None.
+
+    Python 3.10 akzeptiert Sekundenbruchteile nur mit 3 oder 6 Stellen; APIs kürzen
+    jedoch abschließende Nullen (z. B. `.4Z`). Der Bruchteil wird deshalb auf
+    Mikrosekunden normiert. Fehlt die Zeitzone, gilt UTC.
+    """
+    text = str(raw or "").strip()
+    match = _ISO_TIMESTAMP.fullmatch(text)
+    if not match:
+        return None
+    date_part, time_part, fraction, zone = match.groups()
+    micro = int((fraction or "0")[:6].ljust(6, "0"))
+    if zone in (None, "Z"):
+        offset = "+00:00"
+    elif ":" in zone:
+        offset = zone
+    else:
+        offset = zone[:3] + ":" + zone[3:]
+    try:
+        stamp = datetime.fromisoformat(date_part + "T" + time_part + offset)
+    except ValueError:
+        return None
+    stamp = stamp.replace(microsecond=micro)
+    return stamp.astimezone(timezone.utc)
+
+
+def fetch_provider_attempts(base_url: str, token: str, range_text: str, timeout: float = 60.0) -> List[dict]:
+    """GET /manage/logs, paginiert. Liefert flache Versuchsliste."""
+    import requests
+
+    parse_provider_range(range_text)
+    params = {"range": range_text, "page": 1, "limit": 100}
+    attempts: List[dict] = []
+    for _page in range(1, PROVIDER_MAX_PAGES + 1):
+        response = requests.get(
+            base_url + PROVIDER_LOGS_PATH, params=params,
+            headers={"Authorization": "Bearer " + token},
+            timeout=timeout, verify=True, allow_redirects=False,
+        )
+        if response.status_code != 200:
+            raise ExperimentError("Provider-Management-API nicht lesbar (HTTP " + str(response.status_code) + ")")
+        try:
+            body = response.json()
+        except ValueError as error:
+            raise ExperimentError("Provider-Management-API: ungültige JSON-Antwort") from error
+        rows = body.get("rows")
+        if not isinstance(rows, list):
+            raise ExperimentError("Provider-Management-API: Antwort ohne rows")
+        for trace in rows:
+            if not isinstance(trace, dict):
+                continue
+            for attempt in trace.get("attempts") or []:
+                if not isinstance(attempt, dict):
+                    continue
+                raw_stamp = attempt.get("timestamp")
+                stamp = _parse_provider_timestamp(raw_stamp)
+                tokens = attempt.get("tokens")
+                cost = attempt.get("cost")
+                attempts.append({
+                    "request_id": str(trace.get("request_id") or ""),
+                    # Unlesbare Zeitstempel bleiben im Ergebnis (Status `zeitstempel_unlesbar`),
+                    # damit kein Versuch unbemerkt verloren geht.
+                    "time_utc": stamp.isoformat() if stamp else str(raw_stamp or ""),
+                    "_ts": stamp,
+                    "status": attempt.get("status"),
+                    "model": attempt.get("model") or "",
+                    "provider": attempt.get("provider") or "",
+                    "usage_tok": tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else None,
+                    "cost_eur": cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None,
+                })
+        if not body.get("has_more"):
+            return attempts
+        params["page"] += 1
+    raise ExperimentError("Provider-Management-API: mehr als " + str(PROVIDER_MAX_PAGES) + " Seiten")
+
+
+PROVIDER_SOURCES: Dict[str, dict] = {
+    # Tutor-Batch: je Zeile ein Tutor-Request; Modell = beobachteter Generatoralias.
+    # Nur diese Quelle schreibt die gemessenen Tokens in Spalte D der Mappe.
+    "tutor": {
+        "log": TUTOR_LOG,
+        "blatt": "blatt",
+        "stufe": "hilfestufe",
+        "model": "model_returned",
+        "antwort_hash": "antwort_sha256",
+        "writes_workbook": True,
+    },
+    # Judge-Batch: je Zeile ein Judge-Request; Modell = beobachteter Judge-Alias.
+    # Nur CSV-Zuordnung; die Judge-Spalten der Mappe bleiben unverändert.
+    "judge": {
+        "log": JUDGE_LOG,
+        "blatt": "sheet",
+        "stufe": "level",
+        "model": "judge_model",
+        "antwort_hash": None,
+        "writes_workbook": False,
+    },
+}
+PROVIDER_CSV_COLUMNS = [
+    "quelle", "time_utc", "status", "model", "provider", "usage_tok", "cost_eur", "request_id",
+    "matched_blatt", "matched_stufe", "matched_outcome", "matched_model", "model_abgleich",
+    "excel_status",
+]
+
+
+def _sha256_hint(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _aware_utc(text: str) -> Optional[datetime]:
+    try:
+        stamp = datetime.fromisoformat(str(text or ""))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone.utc)
+
+
+def read_provider_source_log(directory: Path, source: str) -> List[dict]:
+    """Liest die 'written'-Zeilen des Batch-Logs (CSV) als normalisierte Datensätze.
+
+    `ts` ist der Empfangszeitpunkt, `sent` die Sendezeit (fehlt in Altdateien: None).
+    Zeilen ohne lesbaren Empfangszeitstempel werden nicht übernommen.
+    """
+    spec = PROVIDER_SOURCES[source]
+    path = Path(directory) / spec["log"]
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        raw_rows = list(csv.DictReader(handle, delimiter=";"))
+    records = []
+    for raw in raw_rows:
+        if raw.get("outcome") != "written":
+            continue
+        received = _aware_utc(raw.get("timestamp_utc"))
+        if received is None:
+            continue
+        sent = _aware_utc(raw.get("sent_utc")) if raw.get("sent_utc") else None
+        records.append({
+            "ts": received,
+            "sent": sent,
+            "blatt": str(raw.get(spec["blatt"]) or ""),
+            "stufe": str(raw.get(spec["stufe"]) or ""),
+            "model": str(raw.get(spec["model"]) or "").strip(),
+            "antwort_sha256": str(raw.get(spec["antwort_hash"]) or "") if spec["antwort_hash"] else "",
+        })
+    return records
+
+
+def _assign_attempts(usable: List[dict], records: List[dict]) -> Dict[int, int]:
+    """Eindeutige Paarbildung Versuch -> Logzeile (kleinste Abweichung zur Intervallmitte zuerst)."""
+    window = timedelta(seconds=PROVIDER_MATCH_WINDOW_SECONDS)
+    candidates = []
+    for a_index, row in enumerate(usable):
+        stamp = row.get("_ts")
+        if stamp is None:
+            continue
+        for r_index, record in enumerate(records):
+            low = (record.get("sent") or record["ts"]) - window
+            high = record["ts"] + window
+            if not low <= stamp <= high:
+                continue
+            if row["model"] and record["model"] and row["model"] != record["model"]:
+                continue
+            # Anker: Mitte des Anfrageintervalls (Sendezeit bis Empfangszeit). Der Versuchszeitstempel
+            # des Providers liegt irgendwo darin (Start, Ende oder dazwischen); die Mitte ist die
+            # robusteste Schätzung. Ohne Sendezeit gilt der Empfang.
+            anchor = record["ts"] if not record.get("sent") else record["sent"] + (record["ts"] - record["sent"]) / 2
+            candidates.append((abs((stamp - anchor).total_seconds()), a_index, r_index))
+    candidates.sort()
+    assigned: Dict[int, int] = {}
+    used_records: set = set()
+    for _distance, a_index, r_index in candidates:
+        if a_index in assigned or r_index in used_records:
+            continue
+        assigned[a_index] = r_index
+        used_records.add(r_index)
+    return assigned
+
+
+def usable_attempts(attempts: List[dict]) -> List[dict]:
+    return [row for row in attempts if row.get("status") == 200 and row.get("usage_tok") is not None]
+
+
+def match_provider_attempts(attempts: List[dict], records: List[dict]) -> List[dict]:
+    """Ordnet Status-200-Versuche mit Tokenwert den Batch-Logzeilen zu.
+
+    Der Versuchszeitstempel des Providers muss im Intervall
+    [Sendezeit − W, Empfangszeit + W] liegen (W = PROVIDER_MATCH_WINDOW_SECONDS).
+    Ohne Sendezeit (Altdateien) gilt [Empfang − W, Empfang + W]. Die Paarbildung ist
+    global und eindeutig (siehe `_assign_attempts`). Modelle müssen übereinstimmen,
+    sofern beide angegeben sind. Versuche mit unlesbarem Zeitstempel bleiben als
+    `zeitstempel_unlesbar` sichtbar.
+    """
+    usable = usable_attempts(attempts)
+    assigned = _assign_attempts(usable, records)
+    result = []
+    for a_index, row in enumerate(usable):
+        out = {key: row.get(key) for key in PROVIDER_CSV_COLUMNS if key in row}
+        out.update({"matched_blatt": "", "matched_stufe": "", "matched_outcome": "",
+                    "model_abgleich": "", "matched_model": "", "excel_status": "",
+                    "_antwort_sha256": ""})
+        if row.get("_ts") is None:
+            out["model_abgleich"] = "zeitstempel_unlesbar"
+        elif a_index not in assigned:
+            out["model_abgleich"] = "nicht_zugeordnet"
+        else:
+            record = records[assigned[a_index]]
+            out.update({
+                "matched_blatt": record["blatt"],
+                "matched_stufe": record["stufe"],
+                "matched_outcome": "written",
+                "matched_model": record["model"],
+                "model_abgleich": "ok" if row["model"] and record["model"] else "unbekannt",
+                "_antwort_sha256": record.get("antwort_sha256", ""),
+            })
+        result.append(out)
+    return result
+
+
+def unmatched_records(attempts: List[dict], records: List[dict]) -> List[dict]:
+    """Logzeilen ohne Zuordnung, mit der kleinsten Abweichung zu einem Versuch (Diagnose).
+
+    `naechste_abweichung_s` zeigt, wie weit der nächste Versuch entfernt ist. Ein Wert
+    deutlich über dem Fenster heißt: der Provider hat diese Anfrage (noch) nicht geliefert.
+    """
+    usable = usable_attempts(attempts)
+    assigned = _assign_attempts(usable, records)
+    used = set(assigned.values())
+    result = []
+    for r_index, record in enumerate(records):
+        if r_index in used:
+            continue
+        best = None
+        for row in usable:
+            if row.get("_ts") is None:
+                continue
+            delta = (row["_ts"] - record["ts"]).total_seconds()
+            if best is None or abs(delta) < abs(best):
+                best = delta
+        result.append({
+            "blatt": record["blatt"],
+            "stufe": record["stufe"],
+            "gesendet_utc": record["sent"].isoformat() if record.get("sent") else "",
+            "empfangen_utc": record["ts"].isoformat(),
+            "naechste_abweichung_s": None if best is None else round(best, 2),
+        })
+    return result
+
+
+def _pending_count(attempts: List[dict], records: List[dict]) -> int:
+    return len(unmatched_records(attempts, records))
+
+
+def transfer_tokens_to_workbook(
+    directory: Path, rows: List[dict], *, make_backup: bool = True
+) -> List[dict]:
+    """Schreibt Tokens und EUR zugeordneter Tutor-Anfragen in Spalte D (überschreibt die Schätzung).
+
+    Nur Zeilen mit vorhandener Tutorantwort und passendem Antworthash werden
+    übertragen. Der Antworthash verhindert, dass eine veraltete Log-Zeile (z. B.
+    nach einem Ersetzen der Antwort) einen falschen Messwert erhält.
+    """
+    workbook_path = Path(directory) / "workbook.xlsx"
+    matched = [row for row in rows if row["matched_blatt"]]
+    if not matched:
+        return rows
+    workbook = openpyxl.load_workbook(workbook_path)
+    touched: set = set()
+    for row in matched:
+        name = row["matched_blatt"]
+        if name not in workbook.sheetnames:
+            row["excel_status"] = "blatt_fehlt"
+            continue
+        ws = workbook[name]
+        try:
+            level = int(row["matched_stufe"])
+        except ValueError:
+            row["excel_status"] = "stufe_ungültig"
+            continue
+        level_row = _find_level_row(ws, level)
+        if level_row is None:
+            row["excel_status"] = "stufenzeile_fehlt"
+            continue
+        answer = ws.cell(row=level_row, column=3).value
+        if answer is None or not str(answer).strip():
+            row["excel_status"] = "keine_antwort"
+            continue
+        expected = row.get("_antwort_sha256") or ""
+        if not expected:
+            row["excel_status"] = "ohne_antworthash"
+            continue
+        if _sha256_hint(str(answer).strip()) != expected:
+            row["excel_status"] = "antwort_geaendert"
+            continue
+        cost = row.get("cost_eur")
+        ws.cell(row=level_row, column=4,
+                value=format_measured_tokens(int(row["usage_tok"]),
+                                             float(cost) if cost not in (None, "") else None))
+        row["excel_status"] = "in_excel_geschrieben"
+        touched.add(name)
+    if touched:
+        session_backup(workbook_path, Path(directory) / "backups", make_backup)
+        for name in touched:
+            _refresh_token_header(workbook[name])
+        try:
+            workbook.save(workbook_path)
+        except PermissionError as error:
+            raise ExperimentError(
+                "Mappe ist geöffnet (vermutlich in Excel) — Datei schließen und Abgleich erneut ausführen"
+            ) from error
+    return rows
+
+
+def _write_provider_log(directory: Path, source: str, rows: List[dict]) -> Path:
+    """Eine gemeinsame Datei `provider_usage_log.csv`; je Quelle werden alte Zeilen ersetzt."""
+    path = Path(directory) / PROVIDER_LOG
+    kept: List[dict] = []
+    if path.exists():
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            kept = [row for row in csv.DictReader(handle, delimiter=";") if row.get("quelle") != source]
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=PROVIDER_CSV_COLUMNS, extrasaction="ignore", delimiter=";")
+        writer.writeheader()
+        for row in kept:
+            writer.writerow(row)
+        for row in rows:
+            writer.writerow({"quelle": source, **{
+                key: ("" if row.get(key) is None else row.get(key)) for key in PROVIDER_CSV_COLUMNS
+                if key != "quelle"}})
+    return path
+
+
+def _batch_pending(attempts: List[dict], records: List[dict], since: Optional[datetime]) -> List[dict]:
+    """Offene Anfragen des aktuellen Batches (Empfang ab Batch-Start)."""
+    window = timedelta(seconds=PROVIDER_MATCH_WINDOW_SECONDS)
+    pending = unmatched_records(attempts, records)
+    if since is None:
+        return pending
+    return [item for item in pending
+            if datetime.fromisoformat(item["empfangen_utc"]) >= since - window]
+
+
+def run_provider_transfer(
+    directory: Path,
+    *,
+    source: str,
+    execute_live: bool,
+    provider_range: str = "24h",
+    timeout: float = 60.0,
+    since_utc: Optional[str] = None,
+    wait_seconds: float = 0.0,
+    poll_seconds: float = 30.0,
+    make_backup: bool = True,
+    fetch: Optional[Callable[[str, str, str, float], List[dict]]] = None,
+    sleep: Callable[[float], None] = None,
+) -> dict:
+    """Provider-Abgleich für einen Batch (`source` = 'tutor' oder 'judge').
+
+    Die Management-API liefert Versuche verzögert. Deshalb wird bis zu `wait_seconds`
+    erneut abgefragt (alle `poll_seconds`), solange Anfragen des Batches (Empfang ab
+    `since_utc`) noch ohne Zuordnung sind. Erst danach wird die Mappe einmal geschrieben.
+    Ohne Wartezeit wird genau einmal abgefragt.
+
+    Tutor: gemessene Tokens und EUR überschreiben Spalte D der zugeordneten Zeilen.
+    Judge: nur Zuordnung in `provider_usage_log.csv`.
+    """
+    if source not in PROVIDER_SOURCES:
+        raise ExperimentError("Unbekannte Abgleichsquelle: " + repr(source))
+    if not execute_live:
+        raise ExperimentError("Provider-Abgleich nur im Live-Modus (execute_live=True)")
+    url, token, credential_source = provider_settings()
+    if url is None:
+        raise ExperimentError("Provider-Abgleich nicht möglich: " + credential_source)
+    directory = Path(directory)
+    since = _aware_utc(since_utc) if since_utc else None
+    fetcher = fetch or fetch_provider_attempts
+    sleeper = sleep or time.sleep
+    records = read_provider_source_log(directory, source)
+
+    waited = 0.0
+    polls = 0
+    while True:
+        attempts = fetcher(url, token, provider_range, timeout)
+        polls += 1
+        pending = _batch_pending(attempts, records, since)
+        if not pending or waited + poll_seconds > wait_seconds or poll_seconds <= 0:
+            break
+        sleeper(poll_seconds)
+        waited += poll_seconds
+
+    rows = match_provider_attempts(attempts, records)
+    if PROVIDER_SOURCES[source]["writes_workbook"]:
+        rows = transfer_tokens_to_workbook(directory, rows, make_backup=make_backup)
+    for row in rows:
+        row.pop("_antwort_sha256", None)
+    log_path = _write_provider_log(directory, source, rows)
+    counts: Dict[str, int] = {}
+    for row in rows:
+        status = row.get("excel_status") or "–"
+        counts[status] = counts.get(status, 0) + 1
+    pending = _batch_pending(attempts, records, since)
+    return {
+        "quelle": source,
+        "herkunft": credential_source,
+        "range": provider_range,
+        "abfragen": polls,
+        "wartezeit_s": waited,
+        "versuche": len(attempts),
+        "ohne_tokenwert": sum(1 for row in attempts if row.get("status") == 200 and row.get("usage_tok") is None),
+        "versuche_200_ohne_tokenwert_oder_zeit": sum(
+            1 for row in attempts if row.get("status") == 200 and (row.get("usage_tok") is None or row.get("_ts") is None)),
+        "mit_tokenwert": len(rows),
+        "zugeordnet": sum(1 for row in rows if row["matched_blatt"]),
+        "modell_ok": sum(1 for row in rows if row["model_abgleich"] == "ok"),
+        "modell_unbekannt": sum(1 for row in rows if row["model_abgleich"] == "unbekannt"),
+        "nicht_zugeordnet": sum(1 for row in rows if row["model_abgleich"] == "nicht_zugeordnet"),
+        "zeitstempel_unlesbar": sum(1 for row in rows if row["model_abgleich"] == "zeitstempel_unlesbar"),
+        "excel_status": counts,
+        "offen": pending,
+        "backup": session_backup_path(directory / "workbook.xlsx"),
+        "log": str(log_path),
+    }
+
+
+# --------------------------------------------------------------------------
+# Ergebnisse
+# --------------------------------------------------------------------------
+
+def _int_or_none(value) -> Optional[int]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
+
+
+def load_results(directory: Path) -> pd.DataFrame:
+    """Long-Format je Blatt × Stufe. Fehlende Werte bleiben None (nie 0)."""
+    directory = Path(directory)
+    manifest = load_manifest(directory)
+    workbook = openpyxl.load_workbook(directory / "workbook.xlsx", data_only=True)
+    status = read_stack_status(workbook)
+    last_outcome: Dict[Tuple[str, str], str] = {}
+    log_path = directory / TUTOR_LOG
+    if log_path.exists():
+        with log_path.open(encoding="utf-8-sig", newline="") as handle:
+            for record in csv.DictReader(handle, delimiter=";"):
+                last_outcome[(record.get("blatt", ""), record.get("hilfestufe", ""))] = record.get("outcome", "")
+    rows = []
+    for name in manifest.selection.sheets:
+        ws = workbook[name]
+        alias_tutor = ws.cell(row=2, column=5).value or None
+        alias_judge = ws.cell(row=2, column=6).value or None
+        for level in manifest.selection.levels:
+            row = _find_level_row(ws, level)
+            if row is None:
+                continue
+            hint = ws.cell(row=row, column=3).value
+            token_value = ws.cell(row=row, column=4).value
+            measured = parse_measured_tokens(token_value)
+            rows.append({
+                "blatt": name,
+                "stufe": level,
+                "stack_status": status.get(name, {}).get("status") or None,
+                "tutor_modell": alias_tutor,
+                "judge_modell": alias_judge,
+                "hinweis_vorhanden": bool(hint and str(hint).strip()),
+                "tokens_geschätzt": None if measured else _int_or_none(token_value),
+                "tokens_gemessen": measured[0] if measured else None,
+                "kosten_eur": measured[1] if measured else None,
+                "human_bewertung": _int_or_none(ws.cell(row=row, column=5).value),
+                "human_grund": ws.cell(row=row, column=6).value or None,
+                "judge_bewertung": _int_or_none(ws.cell(row=row, column=7).value),
+                "judge_begründung": ws.cell(row=row, column=8).value or None,
+                "letzter_lauf_tutor": last_outcome.get((name, str(level))) or None,
+            })
+    return pd.DataFrame(rows, columns=[
+        "blatt", "stufe", "stack_status", "tutor_modell", "judge_modell", "hinweis_vorhanden",
+        "tokens_geschätzt", "tokens_gemessen", "kosten_eur", "human_bewertung", "human_grund", "judge_bewertung",
+        "judge_begründung", "letzter_lauf_tutor",
+    ])
+
+
+def summarize_results(df: pd.DataFrame) -> Dict[str, pd.DataFrame]:
+    """Aggregationen getrennt nach Stufe, STACK-Status und Human↔Judge-Paaren."""
+    if df.empty:
+        empty = pd.DataFrame()
+        return {"je_stufe": empty, "je_stufe_status": empty, "paare": empty, "heatmap": empty}
+    by_level = df.groupby("stufe").agg(
+        zeilen=("blatt", "count"),
+        mit_hinweis=("hinweis_vorhanden", "sum"),
+        judge_n=("judge_bewertung", "count"),
+        judge_mittel=("judge_bewertung", "mean"),
+        human_n=("human_bewertung", "count"),
+        human_mittel=("human_bewertung", "mean"),
+    ).reset_index()
+    by_status = df.assign(stack_status=df["stack_status"].fillna("unbekannt")).groupby(
+        ["stufe", "stack_status"]).agg(
+        judge_n=("judge_bewertung", "count"),
+        judge_mittel=("judge_bewertung", "mean"),
+    ).reset_index()
+    paired = df.dropna(subset=["human_bewertung", "judge_bewertung"])
+    if paired.empty:
+        pairs = pd.DataFrame([{"n": 0}])
+    else:
+        diff = paired["judge_bewertung"] - paired["human_bewertung"]
+        spearman = None
+        if len(paired) >= 3 and paired["human_bewertung"].nunique() > 1 and paired["judge_bewertung"].nunique() > 1:
+            spearman = float(paired["human_bewertung"].corr(paired["judge_bewertung"], method="spearman"))
+        pairs = pd.DataFrame([{
+            "n": len(paired),
+            "human_mittel": float(paired["human_bewertung"].mean()),
+            "judge_mittel": float(paired["judge_bewertung"].mean()),
+            "mittlere_abweichung_judge_minus_human": float(diff.mean()),
+            "mittlere_absolute_abweichung": float(diff.abs().mean()),
+            "exakte_übereinstimmung_anteil": float((diff == 0).mean()),
+            "spearman": spearman,
+        }])
+    heatmap = df.pivot_table(index="blatt", columns="stufe", values="judge_bewertung", aggfunc="first")
+    return {"je_stufe": by_level, "je_stufe_status": by_status, "paare": pairs, "heatmap": heatmap}
+
+
+def export_results(directory: Path, df: pd.DataFrame, summaries: Dict[str, pd.DataFrame]) -> dict:
+    """Schreibt derived/results_long.csv und derived/*.csv (UTF-8 mit BOM, ';')."""
+    derived = Path(directory) / "derived"
+    derived.mkdir(parents=True, exist_ok=True)
+    written = {}
+    targets = {
+        "results_long.csv": (df, False),
+        "summary_je_stufe.csv": (summaries["je_stufe"], False),
+        "summary_je_stufe_status.csv": (summaries["je_stufe_status"], False),
+        "summary_paare.csv": (summaries["paare"], False),
+        "summary_heatmap.csv": (summaries["heatmap"], True),
+    }
+    for name, (frame, with_index) in targets.items():
+        path = derived / name
+        frame.to_csv(path, sep=";", index=with_index, encoding="utf-8-sig")
+        written[name] = str(path)
+    return written

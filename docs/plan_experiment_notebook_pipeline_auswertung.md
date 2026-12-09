@@ -1,16 +1,13 @@
 # Plan: Konsolidiertes Experiment-Notebook, automatisierte Tutor-vs-Judge-Pipeline, Auswertung
 
-Stand: 2026-12-08 (Revision 4: Befundregister 1.5, I-01…I-27; HDF5-Store ab der Pipeline, F6). Adressat: ein umsetzender Agent ohne Vorwissen. Dieses
+Stand: 2026-12-09 (Revision 5: Teil A fertiggestellt nach erfolgreichem Smoke-Test, Status in A.9; Revision 4: Befundregister 1.5, I-01…I-27; HDF5-Store ab der Pipeline, F6). Adressat: ein umsetzender Agent ohne Vorwissen. Dieses
 Dokument ist ein Arbeitsauftrag, keine Beschreibung des Ist-Zustands. Vor jeder
 Umsetzung `AGENTS.md` lesen — die dortigen Leitplanken gelten unverändert
 (Abschnitt 2 fasst die hier relevanten zusammen).
 
 Reihenfolge (verbindlich, jeweils lauffähig und getestet, bevor der nächste Teil beginnt):
 
-1. **Teil A** — Ein konsolidiertes Notebook ersetzt `testbench.ipynb` durch den Workflow
-   `manuelle_runde` → `llm_bewertung`, gesteuert durch eine globale Variable `EXPERIMENT_ID`
-   und immer dieselbe, vorab **standardisierte** Vorlage `vorlage_neue_runde.xlsx`. Enthält in A.7 die
-   **Rückbauliste** (was nach der Abnahme entfernt werden kann).
+1. ~~**Teil A** — Ein konsolidiertes Notebook `experiment.ipynb` ersetzt den Workflow `manuelle_runde` → `llm_bewertung`, gesteuert durch eine globale Variable `EXPERIMENT_ID` und immer dieselbe, vorab **standardisierte** Vorlage `vorlage_neue_runde.xlsx`. Enthält `TUTOR_EXTRA_RULES` (B0).~~ **Fertiggestellt** (Smoke-Test erfolgreich, 2026-12-09). **Offen:** Rückbau A.7 (erst nach Freigabe), CLI A8, Reste A5/A9 (siehe A.9).
 2. **Teil B** — Vollautomatische Pipeline: Tutor-LLMs/-Prompt-Varianten gegen mehrere Judge-LLMs.
    Enthält `TUTOR_EXTRA_RULES` als App-Erweiterung (B0) und den **HDF5-Store** als Datenbank der Pipeline (B.2a, F6). **Hauptstufe ist Stufe 0**; die Stufenregeln aller Stufen
    sind eingeplant, evaluiert wird zunächst nur Stufe 0.
@@ -23,7 +20,9 @@ Reihenfolge (verbindlich, jeweils lauffähig und getestet, bevor der nächste Te
 |---|---|---|
 | F1 | Nach Abnahme des konsolidierten Notebooks werden die dann überflüssigen Software-Teile entfernt. | A.7 (Rückbauliste, Reihenfolge, Voraussetzungen) |
 | F2 | Die inkonsistenten Kontextflags der Vorlage werden auf **einen Standard** gebracht (Vorlage einmalig normalisiert, danach strikt geprüft). | 1.2, A.2 (Standardkontext), AP A0 |
-| F3 | `TUTOR_EXTRA_RULES` wird gebaut. | B.4, AP B0 |
+| F3 | `TUTOR_EXTRA_RULES` wird gebaut. | B.4.3; **in Teil A umgesetzt** (AP A-B0, Revision 5) |
+| F7 | Weniger individuelle Python-Skripte; Priorität ist die Konsolidierung der Notebooks. Vorlagenbezogene Tests entfallen (die Vorlage wird in Teil B voraussichtlich abgelöst). Teil B bleibt in dieser Umsetzung ausgeklammert. | Revision 5, A.3, A.5 |
+| F8 | Rückbau (A.7) erst **nach dem manuellen Smoke-Test** des Nutzers und nicht Teil des Umsetzungsauftrags. | A.7, Revision 5 |
 | F4 | Die Optimierer-Route ist ein **eigenes Kapitel am Ende** (Teil D). | Teil D |
 | F5 | **Stufe 0 ist die Hauptstufe.** Stufenregeln/Varianten/Schemas gelten generisch für alle Stufen, evaluiert wird zunächst ausschließlich Stufe 0. | `levels.evaluated=[0]` in Notebook/Pipeline/Auswertung, B.1, B.4, B.8, C.3 |
 | F6 | **Ab der automatisierten Pipeline ersetzt eine HDF5-Datei (`.h5`) Excel als Datenbank.** Teil A bleibt bei Excel; Pipeline, Auswertung und Optimierer nutzen nur den Store; Excel bleibt Ein-/Ausgabeformat für Menschen (blinder Bewertungsbogen, Import älterer Mappen). | B.2a (Schema, Regeln), B.9 (AP B-S1…B-S4), Teil C/D lesen aus dem Store |
@@ -204,6 +203,51 @@ Priorität: **H** = verfälscht Ergebnisse/Provenienz oder verbraucht Budget, **
 
 # Teil A — Konsolidiertes Experiment-Notebook
 
+> **Revision 5 (2026-12-09) — verbindlich, überschreibt die folgenden Detailangaben, wo sie abweichen:**
+>
+> 1. **Weniger Python-Module (F7).** Neben dem bestehenden Bestand wird genau **ein** neues Modul gebaut:
+>    `evaluation/manual_experiment.py` (Experimentordner, Manifest, Workbook-Zugriff, Tutor-Runde mit injizierbarem
+>    Transport, Logs, Provider-Abgleich, Ergebnistabelle). `manual_judge.py` wird minimal erweitert, `manual_export.py`,
+>    `runner.py`, `report.py`, `checks.py`, `notebook.py` bleiben unverändert.
+> 2. **Entfallen:** `manual_workbook.py`, `manual_round.py`, `manual_results.py`, `server_config.py`, `prompt_preview.py`
+>    als eigene Dateien; die `TargetSource`/`ResultSink`-Backend-Naht (Pipeline-Thema, Teil B). Die Funktionen bleiben
+>    im Modul `manual_experiment.py`; die Verschiebung aus `notebook.py` entfällt, solange `testbench.ipynb` existiert.
+> 3. **Keine Vorlagentests (F7).** Es gibt keine Tests, die die reale Vorlage oder Arbeitsmappen lesen. Tests laufen mit
+>    synthetischen Temp-Workbooks, die im Test selbst erzeugt werden. Das gilt auch für die Vorlagennormalisierung (A0):
+>    Sie wird als Notebook-Zelle mit Trockenlauf-Diff und einmaligem Schreiben umgesetzt, **ohne** eigenes CLI-Kommando,
+>    und nur auf ausdrückliche Anweisung des Nutzers ausgeführt.
+> 4. **`TUTOR_EXTRA_RULES` (B0, F3) ist Teil dieser Umsetzung** und wird vor dem Notebook gebaut (Phase 1).
+> 5. **Rückbau (A.7) ist nicht Teil der Umsetzung (F8).** Die Notebooks `manuelle_runde.ipynb`, `llm_bewertung.ipynb`
+>    und `test_manual_roundtrip_notebook.py` bleiben bis zum manuellen Smoke-Test des Nutzers (A.7.1 Nr. 2) erhalten.
+>    Die Rückbauschritte werden nach dessen Freigabe separat beauftragt.
+> 6. **Backend-Naht** (A.3, A.5 A3/A5) entfällt für Teil A, s. Punkt 2. E13 bleibt offen.
+> 8. **Provider-Abgleich (Änderungswunsch des Nutzers, 2026-12-09):** kein eigener Schritt mehr am Ende, sondern direkt nach dem
+>    Tutor-Batch (Schalter `TRANSFER_PROVIDER_USAGE_TUTOR`) bzw. nach dem Judge-Batch (`TRANSFER_PROVIDER_USAGE_JUDGE`). Beide optional
+>    und getrennt steuerbar, da Tutor und Judge unterschiedliche Provider nutzen können. Quelle je Batch: `tutor_log.csv` bzw.
+>    `manual_judge_log.jsonl`; Ausgabe je Quelle eigene CSV. Ein fehlender Provider-Zugang bricht den Batch nicht ab.
+>    Zusätzlich korrigiert: `tutor_log.csv` enthielt keinen Zeitstempel (Zuordnung war damit unmöglich).
+> 10. **Zweiter Smoke-Test (2026-12-09):** Von zwei Tutor-Anfragen wurde nur R01 gemessen. Ursache: Der Provider-Zeitstempel
+>    mit gekürzten Nullen (z. B. `.4Z`) ließ sich mit Python 3.10 nicht parsen; der Versuch wurde still verworfen.
+>    Korrektur: robuster Parser; unlesbare Versuche bleiben sichtbar (`zeitstempel_unlesbar`); `sent_utc` im Tutor- und
+>    Judge-Log; Zuordnung über das Intervall [Sendezeit − 2 s, Empfangszeit + 2 s], global eindeutig. Altdateien behalten
+>    ihren Spaltenkopf (neue Spalten nur in neuen Dateien). Die bestehende Mappe `exp-demo-001` wird mit der Korrektur
+>    beim erneuten Abgleich beide Anfragen zuordnen, da die Empfangszeiten innerhalb des Fensters liegen.
+> 11. **Dritter Abgleich ohne Zuordnung (2026-12-09, 14:18 UTC):** Der Provider-Abgleich lief 0,25 s nach dem Tutor-Batch.
+>    Die Management-API lieferte nur ältere Versuche (14:00 UTC); die beiden neuen Anfragen fehlten. Die Mappe enthält
+>    deshalb korrekt keine Messwerte. Korrektur: Warten bis zu `PROVIDER_WAIT_SECONDS` mit Abfrage alle 30 s, nur Anfragen
+>    ab Batch-Start zählen, Mappe erst am Ende schreiben, offene Anfragen mit Abweichung ausweisen. Zuordnung über die
+>    Intervallmitte (Sendezeit–Empfangszeit). Ob die API die Daten innerhalb der Wartezeit liefert, ist nicht geprüft.
+> 9. **Smoke-Test-Befunde (Nutzer, 2026-12-09) und Korrekturen:** (a) Der Tutor-Provider-Abgleich meldete Treffer, die in der
+>    Mappe nicht sichtbar waren: der Schreibpfad fehlte. Jetzt schreibt er gemessene Tokens und EUR-Kosten in Spalte D
+>    (`650 (€0.000144)`, Kopf „Token Antwort (gemessen)“), überschreibt die Schätzung und prüft vorher den Antworthash.
+>    Die Schätzung bleibt in `tutor_responses.jsonl`. (b) Logs sind CSV: `tutor_log.csv`, `judge_log.csv`,
+>    `provider_usage_log.csv`. (c) Die Ergebnis-Zelle nutzt keine `fillna`-Aufrufe mehr auf float-Spalten (Pandas-Warnung).
+>    Hinweis: Der Wert in D ist eine Anfrage-Gesamtzahl (Prompt und Antwort), keine reine Antwortlänge; er ist nicht mit
+>    der früheren Schätzung vergleichbar (I-10).
+> 7. **Reihenfolge der Umsetzung:** Phase 0 (Baseline, Demo-Reset der Arbeitsbaum-Notebooks), Phase 1 (`TUTOR_EXTRA_RULES`),
+>    Phase 2 (`manual_experiment.py`), Phase 3 (`manual_judge.py`), Phase 4 (`experiment.ipynb`), Phase 5 (Tests), Phase 6 (Doku).
+>    Commits nur auf ausdrückliche Anweisung des Nutzers.
+
 ## A.1 Ziel und Nicht-Ziele
 
 **Ziel:** Ein einziges Notebook `evaluation/notebooks/experiment.ipynb` führt ein komplettes Experiment der manuellen Skala aus:
@@ -301,8 +345,8 @@ code/evaluation/runs/manual/<EXPERIMENT_ID>/        # Wurzel überschreibbar üb
 ├── backups/                   # Backup-Kopien (statt Nachbardateien)
 ├── tutor_log.csv              # wie bisher (Zeitstempel, Blatt, Stufe, chat_id, Modell, config_sha256, Antwort-Hash)
 ├── tutor_responses.jsonl      # NEU: vollständige API-Antwort je Request (Prompts, effektive Flags, Policy, Alias)
-├── tutor_log.provider_usage.csv
-├── manual_judge_log.jsonl     # wie bisher
+├── judge_log.csv             # Judge-Log (CSV, Semikolon)
+├── provider_usage_log.csv     # Provider-Abgleich beider Batches (Spalte quelle = tutor|judge)
 └── derived/                   # Ergebnis-CSV, Diagramme, report.md
 ```
 
@@ -385,16 +429,16 @@ nie als 0.
 
 | AP | Aufgabe | Dateien | Akzeptanz |
 |---|---|---|---|
-| **A0** | **Vorlage standardisieren (F2; Befunde I-01…I-04):** `STANDARD_CONTEXT`, `normalize_template()` mit Trockenlauf/Diff, Backup, CLI `manual-template --normalize [--write]`; strikter Standardprüfer. Danach die **lokale** Vorlage einmal real normalisieren (Handlung des Nutzers/Agenten, Ergebnisbericht ablegen). | `evaluation/manual_workbook.py`, `evaluation/__main__.py` | Tests auf Temp-Kopie einer Vorlage mit allen fünf Inkonsistenzen aus 1.2: danach `C2` überall kanonisch identisch, `R17`/`R18` cos-Text, `A6` ohne Leerzeichen, Ausgabezellen/`Übersicht`/`Hilfestufen` byte-gleich; zweiter Lauf ändert nichts (idempotent); Trockenlauf schreibt nichts; strikter Prüfer lehnt Abweichung mit Blattliste ab; Original wird nie überschrieben ohne `--write`. |
-| **A1** | Kontextflag-Parser und Zeilenscan vereinheitlichen (`manual_workbook.py`); `manual_judge` und neues Modul importieren davon. | `evaluation/manual_workbook.py` (neu), `evaluation/manual_judge.py` | Bestehende `test_evaluation_manual_judge.py` grün; ein Parser-Test deckt brace-lose Flags (nur noch ältere Mappen) und Fehlerfälle ab; Header-Helfer sind aus `manual_export.py` verschoben, `manual_export` importiert sie von dort; Reader toleriert fehlendes Blatt `Hilfestufen` (I-22). |
-| **A2** | Experiment-Verwaltung (`init_experiment`, Manifest, Hashes, Resume/Drift, Backups in `backups/`). Konsistenzprüfer beim Initialisieren: Antwort `Rxx!B2` == `Übersicht!C`, Status ∈ {Richtig, Falsch, Nicht beantwortet}, Aufgabentext aller Blätter identisch, Standardkontext (A0). Fehlt die Vorlage: Meldung mit Erzeugungsweg (I-11). | `evaluation/manual_experiment.py` | Tests: neu/Resume, geänderte Auswahl → Fehler, Vorlage byte-identisch nach Lauf, ungültige ID, `TUTOR_EVALUATION_RUNS` respektiert. |
-| **A3** | Tutor-Runde extrahieren: `run_tutor_round`, Payload, Prompt-Split, Logs, **`tutor_responses.jsonl`**, `split_system_prompt` (um extra-Regel-Erkennung erweitert, ohne Konfiguration identisches Verhalten); `server_config.py` und `prompt_preview.py` aus `notebook.py` herauslösen (nur verschieben, `notebook.py` re-exportiert vorübergehend). **Zusätzlich (Befunde):** 429/Transportfehler brechen den Batch ab (I-09); E2 nur setzen, wenn leer oder identisch, Abweichung → Fehler (I-06/I-07); Logs im Experimentordner, `model_requested` wahrheitsgemäß (I-18); Tokenfelder getrennt in `tutor_responses.jsonl`, eindeutige Excel-Köpfe (I-10); Vertragstest `split_system_prompt` gegen den **echten** `PromptBuilder` für Stufen 0–4 (rekonstruiert den Prompt vollständig, D2 ist über Stufen identisch, Marker-Strings stimmen mit dem Code überein). | `evaluation/manual_round.py` | Tests mit gemocktem Transport: Skip-Regeln, E/F unangetastet, Fehlerabbruch, JSONL-Zeile je Erfolg, Hash-Konsistenz, Backup einmalig, Demo schreibt nichts; **Backend-Naht** (`TargetSource`/`ResultSink`) mit einem In-Memory-Testbackend neben `WorkbookBackend`. Bestehende Notebook-Testfälle (`test_manual_roundtrip_notebook.py`) inhaltlich auf die Bibliothek portieren (Mappingtabelle Alt-Test → Neu-Test im PR, siehe A.7). Tests für verschobene Funktionen (`test_server_config.py`, aus `test_evaluation_notebook.py` Zeilen ≈ 453–515). |
-| **A4** | Provider-Abgleich portieren (Funktionen aus Zelle 9 von `manuelle_runde.ipynb`, ±2-s-Matching, Modellabgleich, nur Zeilen mit Antwort in C). | `evaluation/manual_round.py` | Vorhandene Tests dazu weiterhin grün (gemockte `/manage/logs`). |
-| **A5** | `manual_judge` erweitern: Parameter `judge_model: Optional[str]` (→ `payload["judge_model"]`), optional `reference_policy` (Stufenregel einfrieren, B.2 Nr. 2), optional `observed_context_from_responses` (effektive Flags aus `tutor_responses.jsonl`); Rückgabe um `judge_model`-Info; **Alias-Konfliktprüfung unverändert**. Neue Logfelder (`judge_model_requested`, `policy_source`) additiv. **Zusätzlich (Befunde):** `generator_rule_settings` aus der beobachteten Konfiguration befüllen (I-14); offline-Plan strikt read-only, Spaltenköpfe/Aliase nur live aus Serverwerten, `configured_model_names()` entfällt (I-08); `_backup_once` mit Zustandsflag, Ablage in `backups/` (I-05). | `evaluation/manual_judge.py` | Tests: `judge_model` landet im Request; Alias=Tutor → hartes Fehler + `alias_conflict`; Standardverhalten ohne neue Argumente **byte-identisch** zum bisherigen Payload (Regressionstest); gleiche Backend-Naht wie A3; 155 simulierte Schreibvorgänge erzeugen **ein** Backup; Offline-Plan ändert die Mappe nicht (Hash-Test). |
-| **A6** | Ergebnislogik (`manual_results.py`): Long-Format-DataFrame; Vergleichstabellen; Resume-sichere Lesefunktion ohne Excel-Schreibzugriff. | `evaluation/manual_results.py` | Tests mit Temp-Workbook: Verteilung, Human↔Judge nur bei beidseitig gefüllten Zeilen, Leerwerte bleiben NaN. |
-| **A7** | Notebook `experiment.ipynb` bauen (A.4); Widgets + Hintergrund-Thread; Demo-Standardwerte; output-frei. | `evaluation/notebooks/experiment.ipynb` | Offline „Run All“ im Demo-Modus aus dem Notebookordner; keine Netzzugriffe; kein Schreibzugriff außer Experimentordner **nur im Live-Modus**. Demo schreibt **keine** Datei. |
-| **A8** | CLI `manual-round`; `--experiment-id`-Unterstützung für `manual-judge`. | `evaluation/__main__.py` | CLI-Tests (argparse, Exit-Codes, `--execute-live` nötig). |
-| **A9** | Tests/Doku: neue Testdatei(en), alte Notebook-Tests anpassen, Doku-Sync (A.7). Dazu die Doku-Befunde: Spaltenbuchstaben E/F, G/H in `evaluation/README.md` (Z. 67, 521, 540, 555, 558) und `evaluation/notebooks/README.md` (Mermaid, Z. 13–14) (I-20); `AGENTS.md`-Synchronisationsdatum (I-21); Hinweis zur Flag-Inkonsistenz der Realrunde in `docs/eval/auswertung_llm_bewertung_realrunde.md` (I-12); Vorlagen-Erzeugungsweg in `docs/eval/manuell_erstantworten/readme.txt` bzw. `code/evaluation/README.md` (I-11). | `tests/test_manual_workbook.py`, `tests/test_manual_experiment.py`, `tests/test_manual_round.py`, `tests/test_manual_results.py`, `tests/test_server_config.py`, `tests/test_experiment_notebook.py` | Alle offline Tests grün (Befehl unten). |
+| ~~**A0**~~ erledigt | ~~**Vorlage standardisieren (F2; Befunde I-01…I-04):** `STANDARD_CONTEXT`, `normalize_template()` mit Trockenlauf/Diff, Backup, CLI `manual-template --normalize [--write]`; strikter Standardprüfer. Danach die **lokale** Vorlage einmal real normalisieren (Handlung des Nutzers/Agenten, Ergebnisbericht ablegen).~~ | `evaluation/manual_workbook.py`, `evaluation/__main__.py` | Tests auf Temp-Kopie einer Vorlage mit allen fünf Inkonsistenzen aus 1.2: danach `C2` überall kanonisch identisch, `R17`/`R18` cos-Text, `A6` ohne Leerzeichen, Ausgabezellen/`Übersicht`/`Hilfestufen` byte-gleich; zweiter Lauf ändert nichts (idempotent); Trockenlauf schreibt nichts; strikter Prüfer lehnt Abweichung mit Blattliste ab; Original wird nie überschrieben ohne `--write`. |
+| **A1** (teilweise) | Kontextflag-Parser und Zeilenscan vereinheitlichen (`manual_workbook.py`); `manual_judge` und neues Modul importieren davon. | `evaluation/manual_workbook.py` (neu), `evaluation/manual_judge.py` | Bestehende `test_evaluation_manual_judge.py` grün; ein Parser-Test deckt brace-lose Flags (nur noch ältere Mappen) und Fehlerfälle ab; Header-Helfer sind aus `manual_export.py` verschoben, `manual_export` importiert sie von dort; Reader toleriert fehlendes Blatt `Hilfestufen` (I-22). |
+| ~~**A2**~~ erledigt | ~~Experiment-Verwaltung (`init_experiment`, Manifest, Hashes, Resume/Drift, Backups in `backups/`). Konsistenzprüfer beim Initialisieren: Antwort `Rxx!B2` == `Übersicht!C`, Status ∈ {Richtig, Falsch, Nicht beantwortet}, Aufgabentext aller Blätter identisch, Standardkontext (A0). Fehlt die Vorlage: Meldung mit Erzeugungsweg (I-11).~~ | `evaluation/manual_experiment.py` | Tests: neu/Resume, geänderte Auswahl → Fehler, Vorlage byte-identisch nach Lauf, ungültige ID, `TUTOR_EVALUATION_RUNS` respektiert. |
+| ~~**A3**~~ erledigt | ~~Tutor-Runde extrahieren: `run_tutor_round`, Payload, Prompt-Split, Logs, **`tutor_responses.jsonl`**, `split_system_prompt` (um extra-Regel-Erkennung erweitert, ohne Konfiguration identisches Verhalten); `server_config.py` und `prompt_preview.py` aus `notebook.py` herauslösen (nur verschieben, `notebook.py` re-exportiert vorübergehend). **Zusätzlich (Befunde):** 429/Transportfehler brechen den Batch ab (I-09); E2 nur setzen, wenn leer oder identisch, Abweichung → Fehler (I-06/I-07); Logs im Experimentordner, `model_requested` wahrheitsgemäß (I-18); Tokenfelder getrennt in `tutor_responses.jsonl`, eindeutige Excel-Köpfe (I-10); Vertragstest `split_system_prompt` gegen den **echten** `PromptBuilder` für Stufen 0–4 (rekonstruiert den Prompt vollständig, D2 ist über Stufen identisch, Marker-Strings stimmen mit dem Code überein).~~ | `evaluation/manual_round.py` | Tests mit gemocktem Transport: Skip-Regeln, E/F unangetastet, Fehlerabbruch, JSONL-Zeile je Erfolg, Hash-Konsistenz, Backup einmalig, Demo schreibt nichts; **Backend-Naht** (`TargetSource`/`ResultSink`) mit einem In-Memory-Testbackend neben `WorkbookBackend`. Bestehende Notebook-Testfälle (`test_manual_roundtrip_notebook.py`) inhaltlich auf die Bibliothek portieren (Mappingtabelle Alt-Test → Neu-Test im PR, siehe A.7). Tests für verschobene Funktionen (`test_server_config.py`, aus `test_evaluation_notebook.py` Zeilen ≈ 453–515). |
+| ~~**A4**~~ erledigt | ~~Provider-Abgleich portieren (Funktionen aus Zelle 9 von `manuelle_runde.ipynb`, ±2-s-Matching, Modellabgleich, nur Zeilen mit Antwort in C).~~ | `evaluation/manual_round.py` | Vorhandene Tests dazu weiterhin grün (gemockte `/manage/logs`). |
+| **A5** (teilweise) | `manual_judge` erweitern: Parameter `judge_model: Optional[str]` (→ `payload["judge_model"]`), optional `reference_policy` (Stufenregel einfrieren, B.2 Nr. 2), optional `observed_context_from_responses` (effektive Flags aus `tutor_responses.jsonl`); Rückgabe um `judge_model`-Info; **Alias-Konfliktprüfung unverändert**. Neue Logfelder (`judge_model_requested`, `policy_source`) additiv. **Zusätzlich (Befunde):** `generator_rule_settings` aus der beobachteten Konfiguration befüllen (I-14); offline-Plan strikt read-only, Spaltenköpfe/Aliase nur live aus Serverwerten, `configured_model_names()` entfällt (I-08); `_backup_once` mit Zustandsflag, Ablage in `backups/` (I-05). | `evaluation/manual_judge.py` | Tests: `judge_model` landet im Request; Alias=Tutor → hartes Fehler + `alias_conflict`; Standardverhalten ohne neue Argumente **byte-identisch** zum bisherigen Payload (Regressionstest); gleiche Backend-Naht wie A3; 155 simulierte Schreibvorgänge erzeugen **ein** Backup; Offline-Plan ändert die Mappe nicht (Hash-Test). |
+| ~~**A6**~~ erledigt | ~~Ergebnislogik (`manual_results.py`): Long-Format-DataFrame; Vergleichstabellen; Resume-sichere Lesefunktion ohne Excel-Schreibzugriff.~~ | `evaluation/manual_results.py` | Tests mit Temp-Workbook: Verteilung, Human↔Judge nur bei beidseitig gefüllten Zeilen, Leerwerte bleiben NaN. |
+| ~~**A7**~~ erledigt | ~~Notebook `experiment.ipynb` bauen (A.4); Widgets + Hintergrund-Thread; Demo-Standardwerte; output-frei.~~ | `evaluation/notebooks/experiment.ipynb` | Offline „Run All“ im Demo-Modus aus dem Notebookordner; keine Netzzugriffe; kein Schreibzugriff außer Experimentordner **nur im Live-Modus**. Demo schreibt **keine** Datei. |
+| **A8** (offen) | CLI `manual-round`; `--experiment-id`-Unterstützung für `manual-judge`. | `evaluation/__main__.py` | CLI-Tests (argparse, Exit-Codes, `--execute-live` nötig). |
+| **A9** (teilweise) | Tests/Doku: neue Testdatei(en), alte Notebook-Tests anpassen, Doku-Sync (A.7). Dazu die Doku-Befunde: Spaltenbuchstaben E/F, G/H in `evaluation/README.md` (Z. 67, 521, 540, 555, 558) und `evaluation/notebooks/README.md` (Mermaid, Z. 13–14) (I-20); `AGENTS.md`-Synchronisationsdatum (I-21); Hinweis zur Flag-Inkonsistenz der Realrunde in `docs/eval/auswertung_llm_bewertung_realrunde.md` (I-12); Vorlagen-Erzeugungsweg in `docs/eval/manuell_erstantworten/readme.txt` bzw. `code/evaluation/README.md` (I-11). | `tests/test_manual_workbook.py`, `tests/test_manual_experiment.py`, `tests/test_manual_round.py`, `tests/test_manual_results.py`, `tests/test_server_config.py`, `tests/test_experiment_notebook.py` | Alle offline Tests grün (Befehl unten). |
 
 Befehl (aus `code/`): `python -m pytest tests/test_manual_workbook.py tests/test_manual_experiment.py tests/test_manual_round.py tests/test_manual_results.py tests/test_server_config.py tests/test_experiment_notebook.py tests/test_evaluation_manual_judge.py tests/test_evaluation_manual_export.py -m "not integration" -v`
 
@@ -472,12 +516,108 @@ protocol-2-CLI-Subcommands, `docs/evaluation_protocol.md` (`eval-protocol-2`) un
 ## A.8 Definition of Done (Teil A)
 
 - `EXPERIMENT_ID` ändern + Run All im Demo-Modus erzeugt keine Dateien und keine Netzaktivität.
-- Live (manuell autorisiert, kleines `LIMIT`) erzeugt `runs/manual/<ID>/…` mit Workbook, Logs, `tutor_responses.jsonl`.
-- Vorlage standardisiert (A0) und danach nie mehr beschrieben (Hash-Test); strikter Standardprüfer aktiv.
-- Stufe-0-Standardlauf (`LEVELS=[0]`) im Demo und mit gemocktem Live-Transport getestet; Stufen 1–4 funktionieren über dieselbe Auswahl (ein Test).
-- Alle offline Tests grün; Notebook output-frei; Doku synchronisiert; keine Secrets.
-- Funktionsverlust gegenüber `testbench.ipynb` (A.1) dokumentiert.
-- **Alle Befunde aus 1.5 sind je Zeile entweder durch einen benannten Test/Doku-Änderung geschlossen oder mit Begründung als „bewusst offen“ vermerkt** (Tabelle im PR, Spalte „Status“); insbesondere I-05 (ein Backup je Sitzung), I-06/I-07 (Alias-Provenienz), I-08 (Offline schreibt nichts), I-09 (429-Abbruch), I-10 (Token-Semantik), I-15/I-17 (Preflight).
+- ~~Live (manuell autorisiert, kleines `LIMIT`) erzeugt `runs/manual/<ID>/…` mit Workbook, Logs, `tutor_responses.jsonl`.~~ Erledigt (Smoke-Test 2026-12-09).
+- ~~Vorlage standardisiert (A0) und danach nie mehr beschrieben (Hash-Test); strikter Standardprüfer aktiv.~~ Erledigt (Trockenlauf auf der realen Vorlage: 0 Änderungen; Test: Vorlage bleibt bei Init und Runden unverändert).
+- ~~Stufe-0-Standardlauf (`LEVELS=[0]`) im Demo und mit gemocktem Live-Transport getestet~~ Erledigt. **Offen:** Stufen 1–4 über dieselbe Auswahl (ein eigener Test fehlt; E-A5).
+- Alle offline Tests grün (982 bei letztem Lauf). **Offen:** Notebook im Repo output-frei und Doku vollständig synchronisiert (Arbeitskopie des Nutzers betroffen, N-06/N-07; Doku-Rest in A9).
+- ~~Funktionsverlust gegenüber `testbench.ipynb` (A.1) dokumentiert.~~ Erledigt (README, Notebook-README, AGENTS).
+- **Alle Befunde aus 1.5 sind je Zeile entweder durch einen benannten Test/Doku-Änderung geschlossen oder mit Begründung als „bewusst offen“ vermerkt** (Tabelle im PR, Spalte „Status“; Stand siehe A.9.3); insbesondere I-05 (ein Backup je Sitzung), I-06/I-07 (Alias-Provenienz), I-08 (Offline schreibt nichts), I-09 (429-Abbruch), I-10 (Token-Semantik), I-15/I-17 (Preflight).
+
+---
+
+## A.9 Status und Beobachtungen nach dem Smoke-Test (Stand 2026-12-09)
+
+### A.9.1 Ergebnis
+
+- Der manuelle Live-Smoke-Test (Tutor → Provider-Abgleich → Judge → Excel) war nach Nutzerbericht **erfolgreich**. Die Abnahmebedingung A.7.1 Nr. 2 ist damit erfüllt.
+- **Teil A ist fertiggestellt**, mit diesen Ausnahmen: Rückbau (A.7, nur nach Freigabe), CLI `manual-round` (A8, nicht umgesetzt), Reste von A5 und A9.
+- Teil B wurde in dieser Umsetzung nicht bearbeitet (F7). Änderungen am Code sind nicht committet.
+
+### A.9.2 Umsetzungsstand der Arbeitspakete
+
+| AP | Stand | Anmerkung |
+|---|---|---|
+| A0 | erledigt | `normalize_template()` mit Trockenlauf und Backup, Notebook-Zelle. Der Trockenlauf auf der realen Vorlage meldet 0 Änderungen. Kein CLI-Kommando (Rev. 5). |
+| A1 | teilweise | Ein Kontextflag-Parser (in `manual_judge.py`, genutzt von `manual_experiment.py`). `manual_workbook.py` entfällt (Rev. 5); die Header-Helfer liegen weiterhin in `manual_export.py`. |
+| A2 | erledigt | `init_experiment`, Manifest, Resume mit Drift-Prüfung, `backups/`, Konsistenzprüfer (Befunde, Status, Aufgabentext, Antwort in `Übersicht`). |
+| A3 | erledigt | Tutor-Runde, `tutor_responses.jsonl`, Abbruch bei 429 und Transportfehler, Vertragstest des Prompt-Splits gegen den echten PromptBuilder (Stufen 0–4). Backend-Naht und Modulverschiebungen entfallen (Rev. 5). |
+| A4 | erledigt | Mit Änderungen gegenüber dem Plan: Wartefenster, `sent_utc`, Intervall-Zuordnung, Schreibpfad für Spalte D (siehe A.9.4). |
+| A5 | teilweise | Umgesetzt: `judge_model`, Offline-Plan ohne Schreibzugriff, `generator_rule_settings` aus der beobachteten Konfiguration, ein Backup je Sitzung, Mindest-`max_tokens` (I-15), Drift-Blockade. Offen: `reference_policy`, `observed_context_from_responses` (E-A8). |
+| A6 | erledigt | In `manual_experiment.py` statt `manual_results.py`: `load_results`, `summarize_results`, `export_results`. |
+| A7 | erledigt | `experiment.ipynb`: Demo-Lauf offline ohne Fehler und ohne Dateien (auch mit `FutureWarning` als Fehler). Live-Smoke erfolgreich. |
+| A8 | offen | CLI `manual-round` und `--experiment-id` für `manual-judge` nicht umgesetzt (E-A5). |
+| A9 | teilweise | Doku-Sync: Spalten E/F und G/H (I-20), `AGENTS.md`-Datum (I-21), Notebook-README, `evaluation/README.md`. Offen: I-12-Hinweis in der Realrunden-Auswertung, I-11-Erzeugungsweg, Mapping-Tabelle für den Rückbau. |
+
+### A.9.3 Befundstatus I-01 … I-27
+
+| ID | Status | Umsetzung bzw. Begründung |
+|---|---|---|
+| I-01 | geschlossen | Standardkontext über `normalize_template`, strikte Prüfung bei Init. |
+| I-02 | geschlossen (Lesepfad) | Ein Parser im Experimentpfad. Die Legacy-Notebooks behalten ihre Kopie bis zum Rückbau. |
+| I-03 | geschlossen | `R17`/`R18` erhalten den cos-Aufgabentext (Normalisierung). |
+| I-04 | geschlossen | `A6` lautet `Hilfestufe`. |
+| I-05 | geschlossen | Ein Backup je Sitzung und Mappe. Im Smoke-Test bestätigt (`backups/workbook.backup-20261209-141813.xlsx`). |
+| I-06 | geschlossen | `E2` nur bei leer oder identisch; der Judge schreibt `E2` nie. |
+| I-07 | teilweise | Modell je Zeile in `tutor_responses.jsonl` und `tutor_log.csv`. `E2` bleibt je Blatt, weil das Mappenformat so ist. |
+| I-08 | geschlossen | Offline-Plan liest nur. `configured_model_names()` ist aus dem Judge-Pfad entfernt. |
+| I-09 | geschlossen | 429 und Transportfehler brechen ab, drei Fehler in Folge ebenfalls. |
+| I-10 | geschlossen mit Entscheidung | Schätzung und Messung sind in den Logs getrennt. Spalte D wird nach dem Provider-Abgleich mit gemessenen Werten überschrieben (Nutzerentscheidung). Die Schätzung bleibt in `tutor_responses.jsonl`. |
+| I-11 | offen | Vorlage nicht versioniert. Das Manifest speichert den Hash. Doku des Erzeugungswegs fehlt (A9). |
+| I-12 | offen | Hinweis in `auswertung_llm_bewertung_realrunde.md` steht aus (A9). |
+| I-13 | offen | Konflikt Rubrik und Diagnosemodus. Gehört zu Teil B (B.4.2) und zur Entscheidung E11. |
+| I-14 | geschlossen | `generator_rule_settings` aus der beobachteten Konfiguration. |
+| I-15 | geschlossen | Mindest-`max_tokens` 3000 vor dem ersten Request, im Notebook-Preflight angezeigt. |
+| I-16 | offen | Orthografie der Stufentexte. Baseline-Hash unverändert. Eigene Variante später. |
+| I-17 | teilweise | `CONFIRM_ISOLATED_TUTOR` ist ein Gate. Die Isolation der Datenbank ist nicht prüfbar. |
+| I-18 | geschlossen | Logs im Experimentordner. `model_requested` ist bei Serverstandard leer statt `null` (kleine Abweichung, unschädlich). |
+| I-19 | offen | Der Test auf die reale Mappe liegt im Legacy-Testmodul und entfällt mit dem Rückbau. |
+| I-20 | geschlossen | Spaltenbuchstaben E/F (Human), G/H (Judge) in allen Doku-Stellen. |
+| I-21 | geschlossen | `AGENTS.md`-Stand auf 2026-12-09. |
+| I-22 | teilweise | Der Lesepfad setzt das Blatt `Hilfestufen` nicht voraus. `write_policy_sheet()` ist nicht umgesetzt. |
+| I-23 | offen (Teil B) | `h5py` ist nicht installiert. |
+| I-24 | offen (Teil B) | Dateisperren auf 9p/DrvFs. |
+| I-25 | offen (Teil B) | `*.h5` nicht in `.gitignore`. |
+| I-26 | offen (Teil B) | Store-Artefakte sind noch nicht dokumentiert. |
+| I-27 | offen (Teil B) | Excel-Layout bildet Varianten und mehrere Judges nicht ab (F6). |
+
+### A.9.4 Beobachtungen aus dem Smoke-Test
+
+**N-01 Provider-Daten kommen verzögert.** Der Abgleich lief 0,25 s nach dem Batch-Ende und fand nur ältere Versuche (14:00 UTC). Die beiden neuen Anfragen (14:18:12 und 14:18:14 UTC) fehlten. Der nächste Versuch lag −1069 s bzw. −1070 s entfernt. Maßnahme: Wartefenster (Notebook-Standard 600 s, Abfrage alle 30 s), nur Anfragen ab Batch-Start zählen, Mappe erst am Ende schreiben, offene Anfragen mit Abweichung ausweisen. Offen: die tatsächliche Verzögerung über weitere Läufe messen. Dafür geben `abfragen` und `wartezeit_s` im Ergebnis die Werte aus (E-A4).
+
+**N-02 Zeitstempel mit gekürzten Nachkommastellen.** Die API liefert z. B. `14:00:23.4Z`. Python 3.10 akzeptiert nur 3 oder 6 Stellen. Der Versuch wurde ohne Meldung verworfen; das war ein stiller Verlust. Behoben durch einen eigenen Parser. Unlesbare Zeitstempel bleiben sichtbar (`zeitstempel_unlesbar`). Der Referenzstand ist Python 3.11, aber die Korrektur gilt unabhängig davon.
+
+**N-03 Anzeige in Ortszeit.** Die Provider-Oberfläche zeigt `03:00:23 PM`, der Log `14:00:23 UTC`. Daraus folgt eine Anzeige in UTC+1. Die Verarbeitung nutzt ausschließlich UTC. Die Oberfläche ist als Referenz ungeeignet.
+
+**N-04 Gemessene Werte sind deutlich größer als die Schätzung.** Stufe 0 bei der cos-Aufgabe: 668 und 682 Tokens pro Anfrage, Kosten 0,00009 € und 0,000058 €. Die Schätzung aus der Antwortlänge (4 Zeichen je Token) lag bei 49 bzw. 34 Tokens. Die gemessene Anfrage umfasst Prompt, Aufgabe und Kontext und ist rund das 14- bis 20-fache der Antwortschätzung. Gemessene und geschätzte Werte sind daher nicht vergleichbar. Die Kosten liegen je Anfrage in der Größenordnung 10⁻⁵ bis 10⁻⁴ €.
+
+**N-05 Stufe 0 bewertet eine korrekte Antwort mit 0.** R01 hat den STACK-Status „Richtig“. Der Judge begründet die 0 damit, dass der Hinweis die korrekte Antwort nicht bestätigt, sondern nach dem Vorgehen fragt. Das bestätigt den Befund 1.4 Nr. 7: Auf Stufe 0 sieht der Tutor weder Score noch Diagnose, und die Rubrik wertet fehlende Bestätigung mit 0. In dieser Umsetzung wurde der Prompt nicht geändert. Die Entscheidung E9 bleibt offen.
+
+**N-06 Arbeitskopie des Notebooks überschrieben (Prozessfehler).** Der Notebook-Generator hat `experiment.ipynb` neu erzeugt. Dabei gingen die Live-Einstellungen des Nutzers verloren (`MODE`, `EXECUTE_LIVE`, `LIMIT`, Provider-Schalter, Notiz „smoke test“). Der vorhandene Checkpoint enthält nur einen älteren Stand. Lehre: den Generator nie gegen eine vom Nutzer bearbeitete Datei laufen lassen. Live-Einstellungen gehören nicht in die versionierte Datei (E-A2).
+
+**N-07 Commit-Test prüft die Arbeitskopie.** `test_committed_notebook_is_output_free_and_demo_by_default` prüft die Datei im Arbeitsbaum. Sobald der Nutzer live arbeitet, schlägt er fehl, obwohl das Repository korrekt ist (E-A3).
+
+**N-08 Eine Sicherung je Sitzung.** Der Live-Lauf hat genau eine Sicherung angelegt, obwohl Tutor-Batch und Provider-Abgleich getrennte Schritte sind. Das bestätigt I-05.
+
+**N-09 Schreibpfad für Spalte D.** R01 wurde mit `668 (€0.000090)` geschrieben (Status `in_excel_geschrieben`), der Kopf lautet „Token Antwort (gemessen)“. Die Schätzung wurde überschrieben, wie beauftragt.
+
+**N-10 Judge-Batch lief live.** `judge_log.csv` enthält geschriebene Zeilen mit Bewertung und Begründung. Der Judge-Provider-Abgleich ist nicht getestet, weil der Schalter aus war (E-A6).
+
+**N-11 Pandas-Warnung.** `fillna('–')` auf float-Spalten erzeugte eine `FutureWarning`. Behoben. Der Demo-Lauf läuft mit Warnungen als Fehler durch.
+
+**N-12 Zuordnungstest war zeitlich instabil.** Ein Test mit Anfragen im Millisekundenabstand schlug in etwa jedem vierten Lauf fehl. Ursache: Der Fake antwortet sofort, die Zeitstempel sind nicht trennbar. Der Test nutzt jetzt Sekundenabstände, wie im Realbetrieb. Die Zuordnung misst zur Intervallmitte aus Sendezeit und Empfangszeit.
+
+**N-13 Mehrdeutige Diagnose beim ersten Abgleich.** `nicht_zugeordnet` sagte nicht, warum. Seit der Korrektur zeigt `offen` die nächste Abweichung. Ein großer Wert bedeutet: Der Provider hat die Anfrage noch nicht geliefert.
+
+### A.9.5 Offene Entscheidungen
+
+- **E-A1 Rückbau Stufe 1 (A.7.2) freigeben?** Empfehlung: ja, nach Abschluss des Mappings (A.7.1 Nr. 3). Betrifft `manuelle_runde.ipynb`, `llm_bewertung.ipynb` und `test_manual_roundtrip_notebook.py`. Mapping-Tabelle im Commit.
+- **E-A2 Live-Einstellungen aus der versionierten Notebook-Datei lösen (N-06).** Vorschlag: Live-Einstellungen in eine lokale, nicht versionierte Datei auslagern, die das Notebook beim Start liest. Die versionierte Datei bleibt im Demo-Standard.
+- **E-A3 Commit-Test auf den Repository-Stand umstellen (N-07).** Vorschlag: den Test gegen `git show HEAD:` bzw. gegen eine Repository-Kopie prüfen.
+- **E-A4 Wartefenster messen.** Standard 600 s gilt vorläufig. Die Werte aus `abfragen` und `wartezeit_s` über ein bis zwei weitere Läufe sammeln, dann festlegen.
+- **E-A5 Offene DoD-Punkte.** Test für Stufen 1–4 über dieselbe Auswahl ergänzen. Entscheiden, ob die CLI `manual-round` (A8) umgesetzt oder gestrichen wird.
+- **E-A6 Judge-Provider-Abgleich.** Erst aktivieren, wenn der Judge über einen anderen Provider läuft, dessen Logs die Management-API liefert. Bis dahin Schalter aus.
+- **E-A7 Commit-Strategie.** Ein Commit für die Experiment-Umstellung und einer für die Legacy-Anpassungen, oder ein Gesamt-Commit.
+- **E-A8 Rest von A5.** `reference_policy` und `observed_context_from_responses` umsetzen oder für Teil B aufheben.
 
 ---
 

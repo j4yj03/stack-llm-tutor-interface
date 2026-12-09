@@ -180,3 +180,31 @@ def test_history_retention_changes_configuration_identity(hint_policy, monkeypat
     before = configuration_hash(public_configuration(hint_policy))
     monkeypatch.setattr(config, "MAX_HISTORY_MESSAGES", 8)
     assert configuration_hash(public_configuration(hint_policy)) != before
+
+
+GOLDEN_DEFAULT_CONFIG_SHA256 = (
+    "ae598613fb3d292bbe8df7b455ef1195ad5f70e5f1d70b8b8baa534a6f2d4a75"
+)
+
+
+def test_default_configuration_hash_is_unchanged_by_extra_rules_feature(
+    hint_policy, monkeypatch
+):
+    # Golden-Hash vor der Einfuehrung von TUTOR_EXTRA_RULES (leere Regeln
+    # duerfen die Konfigurationsidentitaet nicht veraendern).
+    monkeypatch.setattr(config, "TUTOR_EXTRA_RULES", {})
+    configuration = public_configuration(hint_policy)
+    assert "extra_rules" not in configuration["tutor_rules"]
+    assert configuration_hash(configuration) == GOLDEN_DEFAULT_CONFIG_SHA256
+
+
+def test_configured_extra_rules_change_identity_and_are_canonical(hint_policy, monkeypatch):
+    monkeypatch.setattr(config, "TUTOR_EXTRA_RULES", {})
+    base = configuration_hash(public_configuration(hint_policy))
+    monkeypatch.setattr(config, "TUTOR_EXTRA_RULES", {"all": ["A"], "0": ["B"]})
+    changed = public_configuration(hint_policy)
+    assert changed["tutor_rules"]["extra_rules"] == {"all": ["A"], "0": ["B"]}
+    changed_hash = configuration_hash(changed)
+    assert changed_hash != base
+    monkeypatch.setattr(config, "TUTOR_EXTRA_RULES", {"0": ["B"], "all": ["A"]})
+    assert configuration_hash(public_configuration(hint_policy)) == changed_hash

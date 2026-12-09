@@ -46,7 +46,11 @@ def public_configuration(policy: HintPolicy) -> Dict:
             "ask_activating_question": config.TUTOR_ASK_ACTIVATING_QUESTION,
             "hide_hint_level": config.TUTOR_HIDE_HINT_LEVEL,
             "enforce_word_limit": config.TUTOR_ENFORCE_WORD_LIMIT,
-            "latex_notation": config.TUTOR_LATEX_NOTATION
+            "latex_notation": config.TUTOR_LATEX_NOTATION,
+            # Nur wenn gesetzt: Standardkonfiguration behaelt ihren config_sha256.
+            **({"extra_rules": {
+                key: list(rules) for key, rules in config.TUTOR_EXTRA_RULES.items()
+            }} if config.TUTOR_EXTRA_RULES else {})
         },
         "start": {
             "mode": config.TUTOR_START_MODE,

@@ -308,6 +308,81 @@ TUTOR_ENFORCE_WORD_LIMIT = _env_bool("TUTOR_ENFORCE_WORD_LIMIT", True)
 # (Anzeige der Formeln auf der Tutorseite via KaTeX); 0 entfernt diese Regel.
 TUTOR_LATEX_NOTATION = _env_bool("TUTOR_LATEX_NOTATION", True)
 
+
+def _reject_duplicate_keys(pairs: List[tuple]) -> Dict:
+    result: Dict = {}
+    for key, value in pairs:
+        if key in result:
+            raise RuntimeError(f"TUTOR_EXTRA_RULES: doppelter Schluessel {key!r}")
+        result[key] = value
+    return result
+
+
+def _parse_extra_rules(raw: str, max_level: int) -> Dict[str, List[str]]:
+    """Parst TUTOR_EXTRA_RULES: {"all": [...], "0": [...], ...}.
+
+    Literale Textdaten (kein Template). Fail-fast bei jeder Verletzung. Ergebnis
+    mit kanonischer Schluesselreihenfolge ("all" zuerst, Stufen aufsteigend).
+    """
+    import json
+    import unicodedata
+
+    text = raw.strip()
+    if not text:
+        return {}
+    try:
+        parsed = json.loads(text, object_pairs_hook=_reject_duplicate_keys)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"TUTOR_EXTRA_RULES ist kein gueltiges JSON: {exc}") from None
+    if not isinstance(parsed, dict):
+        raise RuntimeError("TUTOR_EXTRA_RULES muss ein JSON-Objekt sein")
+
+    def level_key(key: str) -> bool:
+        return key == "all" or (
+            key.isascii() and key.isdigit() and str(int(key)) == key
+            and MIN_HINT_LEVEL <= int(key) <= max_level
+        )
+
+    unknown = sorted(key for key in parsed if not level_key(key))
+    if unknown:
+        raise RuntimeError(
+            f"TUTOR_EXTRA_RULES: unbekannte Schluessel {unknown}; erlaubt sind "
+            f"'all' und aktive Stufen {MIN_HINT_LEVEL}..{max_level}"
+        )
+
+    result: Dict[str, List[str]] = {}
+    for key in sorted(parsed, key=lambda k: (k != "all", 0 if k == "all" else int(k))):
+        rules = parsed[key]
+        if not isinstance(rules, list) or not 1 <= len(rules) <= 8:
+            raise RuntimeError(
+                f"TUTOR_EXTRA_RULES[{key!r}]: Liste mit 1 bis 8 Regeln erwartet"
+            )
+        cleaned: List[str] = []
+        for rule in rules:
+            if not isinstance(rule, str):
+                raise RuntimeError(f"TUTOR_EXTRA_RULES[{key!r}]: nur Strings erlaubt")
+            stripped = rule.strip()
+            if not 1 <= len(stripped) <= 300:
+                raise RuntimeError(
+                    f"TUTOR_EXTRA_RULES[{key!r}]: Regel muss 1 bis 300 Zeichen lang sein"
+                )
+            if any(unicodedata.category(ch).startswith("C") for ch in stripped):
+                raise RuntimeError(
+                    f"TUTOR_EXTRA_RULES[{key!r}]: Steuerzeichen oder Zeilenumbrueche "
+                    "sind nicht erlaubt"
+                )
+            if stripped in cleaned:
+                raise RuntimeError(f"TUTOR_EXTRA_RULES[{key!r}]: doppelte Regel")
+            cleaned.append(stripped)
+        result[key] = cleaned
+    return result
+
+
+# Zusatzregeln (B0/F3): stufenbezogen oder "all", nur im Tutormodus eingebaut.
+TUTOR_EXTRA_RULES: Dict[str, List[str]] = _parse_extra_rules(
+    os.getenv("TUTOR_EXTRA_RULES", ""), MAX_HINT_LEVEL
+)
+
 TUTOR_ADAPTIVE_ENABLED = _env_bool("TUTOR_ADAPTIVE_ENABLED", False)
 TUTOR_ADAPTIVE_AFTER_SECONDS = _env_float("TUTOR_ADAPTIVE_AFTER_SECONDS", 120.0, 0.0)
 TUTOR_ADAPTIVE_STEP = _env_int("TUTOR_ADAPTIVE_STEP", 1, 1)

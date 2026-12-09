@@ -330,3 +330,27 @@ def test_optional_judge_roundtrip_does_not_enter_human_metrics(api, monkeypatch,
     assert summarize_judgements(run_dir, "judge-roundtrip")["coverage"]["successful_judgements"] == 1
     assert build_report(run_dir)["coverage"]["ratings_total"] == 0
     assert not (run_dir / "reviews" / "ratings.jsonl").exists()
+
+
+def test_extra_rules_reach_only_their_stage_and_change_observed_identity(api, monkeypatch):
+    client, fake, _store = api
+    monkeypatch.setattr(config, "TUTOR_EXTRA_RULES", {
+        "all": ["Zusatzregel alle."], "0": ["Zusatzregel nur null."]
+    })
+    stage_zero = client.post("/api/tutor/start", json=payload(0)).json()
+    system_zero = stage_zero["prompt_messages"][0]["content"]
+    assert "Zusatzregel alle." in system_zero
+    assert "Zusatzregel nur null." in system_zero
+    assert stage_zero["configuration"]["tutor_rules"]["extra_rules"] == {
+        "all": ["Zusatzregel alle."], "0": ["Zusatzregel nur null."]
+    }
+    assert stage_zero["config_sha256"] == configuration_hash(stage_zero["configuration"])
+    assert client.get("/health").json()["config_sha256"] == stage_zero["config_sha256"]
+    assert fake.calls[-1]["messages"][0]["content"] == system_zero
+
+    client.post("/api/tutor/start", json=payload(0))
+    assert "Zusatzregel nur null." in fake.calls[-1]["messages"][0]["content"]
+    assert client.post("/api/tutor/start", json=payload(1)).status_code == 200
+    system_one = fake.calls[-1]["messages"][0]["content"]
+    assert "Zusatzregel alle." in system_one
+    assert "Zusatzregel nur null." not in system_one

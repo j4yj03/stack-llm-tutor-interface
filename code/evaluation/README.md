@@ -63,8 +63,9 @@ Zweitmodellratings bleiben getrennt. Konzept:
 | `data/` | Profile und aelterer Fixture-Korpus; optional spaeter `cases_research.jsonl` fuer verifizierte externe Bewertung |
 | `experiments/` | Protocol-2-Piloten `rule_comparison.json`, `start_comparison.json`, `adaptation_comparison.json`; historische Protocol-1-Presets bleiben unveraendert |
 | `notebooks/testbench.ipynb` | **Interaktive Testbench**: Fall-/Profil-/Stufenwahl, Kontext-Checkboxen, Request-/Prompt-Vorschau, Demo/Live/Analyse, Checks, Ratings im Notebook, Tabellen/Diagramme und Export |
-| `notebooks/manuelle_runde.ipynb` | **Manuelle Runde (Excel → Tutor → Excel)**: liest Studierendenantworten aus dem Bewertungsarbeitsbuch, sendet sie interaktiv je Hilfestufe an die Tutor-API und überträgt die Antworten zurück (Zeile je Stufe: C=Antwort, D=Token-Schätzung bzw. gemessener Wert `Tokens (€Preis)` aus dem optionalen Provider-Abgleich, B=stufenspezifischer Systemprompt-Teil, D2=stufenunabhängiger Basis-Systemprompt unter "Tutor LLM Systempromt", E2=Tutor-Modellalias; Bewertung/Grund in E/F werden nie angetastet; der Provider-Abgleich schreibt Messwerte nur in Zeilen mit vorhandener Tutorantwort und nur bei übereinstimmendem Modell (`attempt.model` vs. `model_returned`); abweichende Paare werden als Modellabweichung gemeldet, nie still übertragen; Backup + Log) |
-| `notebooks/llm_bewertung.ipynb` | **LLM-Bewertung (Zyklus Teil 2)**: bewertet die Tutorantworten über die geschützte `manual-judge`-Route in die Spalten F/G, zeigt Stufenverteilungen und den Kalibrierungsvergleich Human ↔ LLM, sobald die menschliche Bewertung (D/E) eingetragen ist |
+| `notebooks/experiment.ipynb` | **Konsolidiertes manuelles Experiment (Teil A, Revision 5)**: eine `EXPERIMENT_ID` je Lauf, Demo-Standard (kein Netz, keine Dateien), Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate; Human in E/F, Judge in G/H, getrennte Ergebnistabellen und CSV-Export unter `runs/manual/<ID>/derived/`. Bibliothek: `evaluation/manual_experiment.py`. Funktionsverlust gegenüber `testbench.ipynb`: keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs`. |
+| `notebooks/manuelle_runde.ipynb` | **Legacy, Manuelle Runde (Excel → Tutor → Excel)**: liest Studierendenantworten aus dem Bewertungsarbeitsbuch, sendet sie interaktiv je Hilfestufe an die Tutor-API und überträgt die Antworten zurück (Zeile je Stufe: C=Antwort, D=Token-Schätzung bzw. gemessener Wert `Tokens (€Preis)` aus dem optionalen Provider-Abgleich, B=stufenspezifischer Systemprompt-Teil, D2=stufenunabhängiger Basis-Systemprompt unter "Tutor LLM Systempromt", E2=Tutor-Modellalias; Bewertung/Grund in E/F werden nie angetastet; der Provider-Abgleich schreibt Messwerte nur in Zeilen mit vorhandener Tutorantwort und nur bei übereinstimmendem Modell (`attempt.model` vs. `model_returned`); abweichende Paare werden als Modellabweichung gemeldet, nie still übertragen; Backup + Log) |
+| `notebooks/llm_bewertung.ipynb` | **Legacy, LLM-Bewertung (Zyklus Teil 2)**: bewertet die Tutorantworten über die geschützte `manual-judge`-Route in die Spalten G/H, zeigt Stufenverteilungen und den Kalibrierungsvergleich Human ↔ LLM, sobald die menschliche Bewertung (E/F) eingetragen ist |
 | `notebooks/README.md` | Beschreibt alle Notebooks und den manuellen Evaluationszyklus |
 | `notebooks/auswertung.ipynb` | Historischer Offline-Artefaktleser; alte Aggregationen nicht als aktuellen Bedingungsreport behandeln |
 | `imports/` | Rohdaten der späteren STACK-/Moodle-Exporte (git-ignoriert) |
@@ -488,6 +489,57 @@ Stichprobe (z. B. die 8 Kontrollen) nutzen — siehe
 [../../docs/eval/automatisierung_realplan.md](../../docs/eval/automatisierung_realplan.md)
 und [../../docs/eval/auswertung_erstantworten_AZ.md](../../docs/eval/auswertung_erstantworten_AZ.md).
 
+### Konsolidiertes manuelles Experiment (`experiment.ipynb`, Teil A)
+
+Ein Lauf entspricht einer `EXPERIMENT_ID` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`). Das Notebook
+kopiert `docs/eval/manuell_erstantworten/vorlage_neue_runde.xlsx` nach
+`runs/manual/<EXPERIMENT_ID>/workbook.xlsx` (Pfad über `TUTOR_EVALUATION_RUNS` überschreibbar).
+Die Vorlage wird nie beschrieben. Das Manifest `experiment.json` (`manual-experiment-1`) friert
+Auswahl, Hashes und das angeforderte Tutor-Modell ein; ein Resume mit geänderter Konfiguration
+bricht ab (neue ID verwenden).
+
+- **Vorlage (F2):** Vor der ersten Nutzung muss die Vorlage standardisiert sein
+  (`C2` = Standardkontext, `A6` = `Hilfestufe`). Die Notebook-Zelle „Vorlage prüfen“ zeigt den
+  Trockenlauf-Diff. Geschrieben wird nur mit `NORMALIZE_TEMPLATE_WRITE=True` in einem Live-Lauf,
+  mit einmaligem Backup.
+- **Tutor-Phase:** `POST /api/tutor/start` je Blatt × Stufe, sequentiell. 429 und Transportfehler
+  brechen ab; drei Fehler in Folge ebenfalls. Antworten gehen in `tutor_responses.jsonl`
+  (vollständige API-Antwort) und `tutor_log.csv`. E2 wird nur gesetzt, wenn leer oder identisch.
+  Live braucht `CONFIRM_ISOLATED_TUTOR=True` (Tutor mit eigener Datenbank).
+- **Judge-Phase:** `manual-judge` über `evaluation/manual_judge.py` (Regel `manual-judge-1.1`).
+  Judge-Alias ≠ Tutor-Alias, Mindest-`max_tokens` 3000 (I-15). Der Plan ist read-only.
+- **Human-Phase:** Bewertung in E, Grund in F; Judge in G/H. Human und Judge werden nie gepoolt.
+- **Ergebnisse:** `load_results` liest die Mappe frisch; Export nach `derived/`
+  (`results_long.csv`, `summary_*.csv`). Fehlende Werte bleiben leer, nie 0.
+- **Provider-Abgleich:** zwei getrennte, optionale Schalter, die direkt nach dem jeweiligen Batch laufen:
+  `TRANSFER_PROVIDER_USAGE_TUTOR` (Quelle `tutor_log.csv`) schreibt die gemessenen Tokens der Anfrage und
+  die EUR-Kosten in Spalte D als `650 (€0.000144)` und setzt den Kopf auf „Token Antwort (gemessen)“;
+  die geschätzte Zahl bleibt in `tutor_responses.jsonl` erhalten. Nur Zeilen mit passendem Antworthash
+  (`antwort_sha256`) werden überschrieben; sonst bleibt die Schätzung stehen und der Grund steht im Bericht
+  (`excel_status`). `TRANSFER_PROVIDER_USAGE_JUDGE` (Quelle `judge_log.csv`) schreibt nur die Zuordnung in die CSV.
+  Beide Schritte schreiben in dieselbe Datei `provider_usage_log.csv` (Spalte `quelle`); ein neuer Lauf ersetzt nur
+  die Zeilen seiner eigenen Quelle.
+  Beide lesen `GET /manage/logs` über `PROVIDER_MANAGEMENT_API_URL`/`_TOKEN`; ein Provider ohne
+  Management-API oder ohne Tokenwerte wird als Hinweis gemeldet und bricht den Batch nicht ab.
+  **Verzögerung der Provider-Daten:** Die Management-API liefert Versuche nicht sofort (beobachtet:
+  der Abgleich unmittelbar nach dem Batch fand nur ältere Versuche). Der Abgleich wartet deshalb bis zu
+  `PROVIDER_WAIT_SECONDS` (Notebook-Standard 600 s, Abfrage alle `PROVIDER_POLL_SECONDS` = 30 s), bis alle
+  Anfragen des Batches (Empfang ab Batch-Start) zugeordnet sind. Die Mappe wird erst am Ende einmal geschrieben.
+  Bleiben Anfragen offen, meldet das Ergebnis sie in `offen` mit `naechste_abweichung_s`: Ein großer Wert
+  heißt, der Provider hat diese Anfrage noch nicht geliefert; später mit denselben Logs erneut abgleichen.
+  Zuordnung: Status 200 mit Tokenwert; der Versuchszeitstempel muss im Intervall
+  [Sendezeit − 2 s, Empfangszeit + 2 s] der Logzeile liegen (`sent_utc` ab dieser Version, sonst nur
+  Empfangszeit ±2 s). Paare werden global nach kleinster Abweichung zur Intervallmitte vergeben, je Versuch und je Logzeile
+  höchstens eins; Modelle müssen zusammenpassen. Zeitstempel mit gekürzten Bruchteilen (`.4Z`) werden
+  normalisiert. Versuche mit unlesbarem Zeitstempel bleiben in `provider_usage_log.csv` sichtbar
+  (`model_abgleich = zeitstempel_unlesbar`) und werden nie still verworfen.
+  Nutzt der Judge einen anderen Provider, den Judge-Schalter auf `False` lassen. Die Mappe wird nicht verändert (I-10).
+
+Funktionsverlust gegenüber `testbench.ipynb`: keine Bedingungsmatrix, kein `rubric-1.0`, kein
+`compare_runs` im Notebook. Diese Funktionen bleiben über Bibliothek und CLI erreichbar.
+Die alten Notebooks `manuelle_runde.ipynb` und `llm_bewertung.ipynb` bleiben bis zum
+Smoke-Test des Nutzers erhalten (Rückbau laut Plan A.7).
+
 ### Manuelle Skala: LLM-Bewertung des Arbeitsbuchs
 
 Die Spalten **Judge LLM Bewertung** (G) und **Judge LLM Begründung** (H) der
@@ -520,14 +572,14 @@ wird nie in `ratings.jsonl`, Berichte oder Forschungskennzahlen importiert
 und nie mit den 0-5-Humanwerten gemittelt.
 
 ```bash
-# Offline: Spaltenköpfe + Plan (kein Netz, keine Bewertungen)
+# Offline: reiner Plan, keine Mappenänderung (I-08; kein Netz, keine Bewertungen)
 python -m evaluation manual-judge \
     --workbook ../docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx \
     --task tasks/ableitung_kettenregel_cos_002.json \
     --hypotheses ../docs/eval/kettenregel_klausur2_wise25_26/hypothesen.json
 
 # Live (explizite Freigabe): bewertet alle offenen Zeilen; Resume ueberspringt
-# bereits gefuellte F/G-Zellen; --limit portioniert gegen das Stundenlimit.
+# bereits gefuellte G/H-Zellen; --limit portioniert gegen das Stundenlimit.
 python -m evaluation manual-judge --workbook ... --task ... --execute-live
 ```
 
@@ -546,8 +598,11 @@ dann je Zeile einen strikten Request (Hint-SHA-256, Stufe/Phase, Stufenregel,
 Referenzhypothese, erwartete Korrektheit aus dem realen STACK-Status des
 Übersicht-Blatts, optionale Fehlerhypothese, beobachtete Kontextflags). 429
 und Transportfehler brechen ab (keine stillen Wiederholungen); jede Bewertung
-wird sofort in F/G geschrieben und in `*.manual_judge_log.jsonl` geloggt.
-Backup-Kopie vor dem ersten Schreiben.
+wird sofort in G/H geschrieben und in `*.manual_judge_log.jsonl` geloggt.
+Ein Backup je Lauf (vor dem ersten Schreiben, I-05). Der Judge schreibt E2 nie;
+der Tutor-Lauf setzt den Generatoralias. `EVALUATION_JUDGE_MAX_TOKENS` unter 3000
+bricht den Lauf vor dem ersten Request ab (I-15); eine Konfigurationsdrift gegen
+das Experimentmanifest blockiert ebenfalls vor jedem Schreiben.
 
 Betriebshinweise (beobachtet 2026-12-07): Einzelne 502er haben zwei Ursachen,
 die der Fehlerrecord im Log (`*.manual_judge_log.jsonl`) über das neue Feld
@@ -561,10 +616,10 @@ vorübergehend). Der Serverlog nennt zusätzlich Details
 (`manual-judge <id> invalid structured judgement` mit raw head/tail bzw.
 `generation failed` mit Fehlerklasse). Abhilfe: bei Truncation
 `EVALUATION_JUDGE_MAX_TOKENS` erhöhen (z. B. 3000) und den fehlgeschlagenen
-Lauf erneut starten — Resume überspringt gefüllte F/G-Zellen, Fehlzeilen
+Lauf erneut starten — Resume überspringt gefüllte G/H-Zellen, Fehlzeilen
 werden erneut versucht. Ein End-to-End-Durchlauf über 155 Zeilen (mit
 Resume-Neustarts) erzeugt je Stufe eine vollständige 0-5-Verteilung im
-Arbeitsbuch; Human- (D/E) und LLM-Spalten bleiben getrennt.
+Arbeitsbuch; Human- (E/F) und LLM-Spalten (G/H) bleiben getrennt.
 
 ### Summary-Extraktion
 

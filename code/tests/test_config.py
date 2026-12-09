@@ -280,3 +280,59 @@ def test_config_fails_fast_when_env_file_exists_without_dotenv(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", _without_dotenv)
     with pytest.raises(RuntimeError, match="python-dotenv ist nicht installiert"):
         runpy.run_path(str(config.__file__))
+
+
+# TUTOR_EXTRA_RULES (B0/F3): Parser und Startvalidierung.
+
+@pytest.mark.parametrize("raw", ["", "   "])
+def test_extra_rules_default_is_empty(raw):
+    assert config._parse_extra_rules(raw, 4) == {}
+
+
+def test_extra_rules_are_normalized_and_canonically_ordered():
+    parsed = config._parse_extra_rules(
+        ' {"2": [" Regel B "], "0": ["Regel A"], "all": ["Allgemein"]} ', 4
+    )
+    assert list(parsed) == ["all", "0", "2"]
+    assert parsed == {"all": ["Allgemein"], "0": ["Regel A"], "2": ["Regel B"]}
+
+
+@pytest.mark.parametrize("raw,message", [
+    ("{nicht json", "kein gueltiges JSON"),
+    ("[]", "JSON-Objekt"),
+    ('{"5": ["x"]}', "unbekannte Schluessel"),
+    ('{"-1": ["x"]}', "unbekannte Schluessel"),
+    ('{"01": ["x"]}', "unbekannte Schluessel"),
+    ('{"hint": ["x"]}', "unbekannte Schluessel"),
+    ('{"0": []}', "1 bis 8"),
+    ('{"0": "text"}', "1 bis 8"),
+    ('{"0": ' + str(["r"] * 9).replace("'", '"') + '}', "1 bis 8"),
+    ('{"0": [1]}', "nur Strings"),
+    ('{"0": ["   "]}', "1 bis 300"),
+    ('{"0": ["' + "a" * 301 + '"]}', "1 bis 300"),
+    ('{"0": ["zeile\\nzwei"]}', "Steuerzeichen"),
+    ('{"0": ["a", "a "]}', "doppelte Regel"),
+    ('{"0": ["a"], "0": ["b"]}', "doppelter Schluessel"),
+])
+def test_extra_rules_invalid_values_fail_fast(raw, message):
+    with pytest.raises(RuntimeError, match=message):
+        config._parse_extra_rules(raw, 4)
+
+
+def test_extra_rules_level_range_follows_active_maximum():
+    assert config._parse_extra_rules('{"3": ["x"]}', 3) == {"3": ["x"]}
+    with pytest.raises(RuntimeError, match="unbekannte Schluessel"):
+        config._parse_extra_rules('{"4": ["x"]}', 3)
+
+
+@pytest.mark.parametrize("raw", ['{"all": ["x"}', '{"0": ["x"]', '{"0": ["x"]}}'])
+def test_extra_rules_startup_rejects_malformed_json(clean_configuration_environment, monkeypatch, raw):
+    monkeypatch.setenv("TUTOR_EXTRA_RULES", raw)
+    with pytest.raises(RuntimeError, match="TUTOR_EXTRA_RULES"):
+        runpy.run_path(config.__file__)
+
+
+def test_extra_rules_startup_loads_configured_value(clean_configuration_environment, monkeypatch):
+    monkeypatch.setenv("TUTOR_EXTRA_RULES", '{"0": ["Frage zum Vorgehen."]}')
+    values = runpy.run_path(config.__file__)
+    assert values["TUTOR_EXTRA_RULES"] == {"0": ["Frage zum Vorgehen."]}

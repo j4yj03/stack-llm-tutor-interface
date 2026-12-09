@@ -117,6 +117,7 @@ Dateiaenderungen oder spaetere Envwerte erzeugen keinen Config-GET-Hot-Reload.
 | `TUTOR_HIDE_HINT_LEVEL` | `1` | Verbot interner Stufennennung im Tutoroutput; nicht der HTML-Debugschalter |
 | `TUTOR_ENFORCE_WORD_LIMIT` | `1` | Wortlimit im Tutorprompt und dessen Evaluationscheck aktiv; kein Produktionsfilter |
 | `TUTOR_LATEX_NOTATION` | `1` | LaTeX-Notationsregel im Tutorprompt (inline `\( \)`, abgesetzt `$$ $$`) fuer die KaTeX-Anzeige; keine Outputfilterung oder Notationskonvertierung |
+| `TUTOR_EXTRA_RULES` | leer | JSON-Objekt `{"all": [...], "0": [...]}` mit 1-8 Zusatzregeln (1-300 Zeichen, ohne Zeilenumbrueche) je Schluessel; nur Tutormodus; fail-fast bei Fehlern; in `tutor_rules.extra_rules` der Konfiguration nur bei gesetzter Regel enthalten (Standard-`config_sha256` unveraendert) |
 | `HINT_LEVELS_PATH` | `config/hint_levels.json` | Basisdatei, relativ zu `code/` oder absolut |
 | `TUTOR_HINT_POLICY_JSON` | leer | Partieller/voller Datenoverride bestehender Stufen |
 

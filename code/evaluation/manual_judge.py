@@ -34,7 +34,6 @@ from evaluation.manual_export import (
     JUDGE_USERPROMPT_TITLE,
     LEGACY_JUDGE_PROMPT_TITLE,
     LEGACY_JUDGE_USERPROMPT_TITLE,
-    configured_model_names,
     ensure_judge_llm_header,
     ensure_tutor_llm_headers,
 )
@@ -51,6 +50,13 @@ LEGACY_LLM_PROMPT_HEADER = "LLM Promt"  # entfernte Spalte I aelterer Mappen
 JUDGE_USERPROMPT_COLUMN = 8  # Spalte H2: USER-Teil des Bewertungsprompts je Blatt
 _SHEET_PATTERN_TOLERANT = r"R\d{2}"
 _STATUS_MAP = {"Richtig": "correct", "Falsch": "incorrect"}
+MIN_JUDGE_MAX_TOKENS = 3000  # Befund I-15: die Realrunde brauchte 3000 Tokens (Standard 1200 -> 502)
+JUDGE_LOG_COLUMNS = [
+    "timestamp_utc", "sheet", "level", "review_id", "hint_sha256", "outcome", "bewertung",
+    "begruendung", "judge_model", "config_sha256", "rule_id", "http_status", "detail", "server_detail",
+    "sent_utc",
+]
+_RULE_SETTING_KEYS = ("diagnosis_mode", "ask_activating_question", "hide_hint_level", "enforce_word_limit")
 
 
 class ManualJudgeError(Exception):
@@ -375,17 +381,31 @@ def _ensure_judge_user_prompt_cells(sheet, name: str, user_prompt: str) -> bool:
     return changed
 
 
+def _generator_rule_settings(config_body: dict) -> Optional[dict]:
+    """Beobachtete Tutorregel-Schalter aus der geschützten Konfiguration (I-14)."""
+    rules = (config_body.get("configuration") or {}).get("tutor_rules") or {}
+    if not all(key in rules for key in _RULE_SETTING_KEYS):
+        return None
+    return {key: rules[key] for key in _RULE_SETTING_KEYS}
+
+
 def build_manual_judge_payload(
     target: dict,
     hint_policy_level: dict,
     reference: dict,
     expected_correctness: Optional[str],
     expected_error: Optional[str],
+    generator_rule_settings: Optional[dict] = None,
+    judge_model: Optional[str] = None,
 ) -> dict:
-    """Strikter Request-Body für /api/evaluation/manual-judge."""
+    """Strikter Request-Body für /api/evaluation/manual-judge.
+
+    Ohne die optionalen Argumente entsteht der bisherige Payload (Regression).
+    `judge_model` wird nur gesetzt, wenn angefordert.
+    """
     hint = target["hint"]
     identifier = target["sheet"] + "-L" + str(target["level"])
-    return {
+    payload = {
         "review_id": identifier,
         "target_attempt_id": identifier,
         "hint_sha256": hashlib.sha256(hint.encode("utf-8")).hexdigest(),
@@ -400,13 +420,39 @@ def build_manual_judge_payload(
         "expected_correctness": expected_correctness,
         "expected_error": expected_error,
         "observed_context_options": target["context_options"],
-        "generator_rule_settings": None,
+        "generator_rule_settings": generator_rule_settings,
         "policy_mode": "tutor",
     }
+    if judge_model:
+        payload["judge_model"] = judge_model
+    return payload
 
 
 def _append_log(log_path: Path, record: dict) -> None:
+    """Judge-Log: CSV (Semikolon) bei Endung .csv, sonst JSON-Lines (Legacy).
+
+    Bei CSV bleibt der Kopf einer bestehenden Datei maßgeblich: ältere Dateien ohne
+    neue Spalten (z. B. `sent_utc`) werden in ihrer Spaltenreihenfolge weitergeschrieben.
+    """
+    import csv
+
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    if log_path.suffix.lower() == ".csv":
+        if log_path.exists():
+            with log_path.open(encoding="utf-8-sig", newline="") as handle:
+                header = next(csv.reader(handle, delimiter=";"), None) or JUDGE_LOG_COLUMNS
+            with log_path.open("a", encoding="utf-8", newline="") as handle:
+                csv.writer(handle, delimiter=";").writerow([
+                    "" if record.get(column) is None else record.get(column) for column in header
+                ])
+            return
+        with log_path.open("a", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.writer(handle, delimiter=";")
+            writer.writerow(JUDGE_LOG_COLUMNS)
+            writer.writerow([
+                "" if record.get(column) is None else record.get(column) for column in JUDGE_LOG_COLUMNS
+            ])
+        return
     with log_path.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
 
@@ -424,8 +470,12 @@ def run_manual_judge(
     transport: Optional[Callable[[str, str, Optional[dict], float], TransportOutcome]] = None,
     log_path: Optional[Path] = None,
     skip_review_ids: Optional[set] = None,
+    judge_model: Optional[str] = None,
+    backup_dir: Optional[Path] = None,
+    expected_config_sha256: Optional[str] = None,
 ) -> dict:
-    """Offline: Spalten + Plan. Live: Bewertung schreiben, niemals still wiederholen."""
+    """Offline: reiner Plan, KEINE Mappenänderung (I-08). Live: Bewertung schreiben,
+    niemals still wiederholen. Ein Backup je Aufruf/Sitzung (I-05)."""
     try:
         import openpyxl
         from openpyxl.styles import Alignment
@@ -441,17 +491,26 @@ def run_manual_judge(
     reference = load_reference(task_path)
     expected_errors = load_expected_errors(hypotheses_path)
     log_path = log_path or workbook_path.with_name(workbook_path.stem + ".manual_judge_log.jsonl")
+    backup_state = {"done": False, "path": None}
 
     def _backup_once() -> Optional[Path]:
-        if not make_backup:
+        if backup_state["done"]:
             return None
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-        target = workbook_path.with_name(workbook_path.stem + ".backup-" + stamp + ".xlsx")
-        if target.exists():
+        backup_state["done"] = True
+        if not make_backup:
             return None
         import shutil
 
+        target_dir = backup_dir or workbook_path.parent
+        target_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        target = target_dir / (workbook_path.stem + ".backup-" + stamp + ".xlsx")
+        counter = 1
+        while target.exists():
+            target = target_dir / (workbook_path.stem + ".backup-" + stamp + "-" + str(counter) + ".xlsx")
+            counter += 1
         shutil.copy2(workbook_path, target)
+        backup_state["path"] = str(target)
         return target
 
     def _save() -> None:
@@ -463,18 +522,14 @@ def run_manual_judge(
             target for target in targets
             if not (target["llm_bewertung_filled"] or target["llm_begruendung_filled"])
         ]
-        tutor_llm, judge_llm = configured_model_names()
-        model_headers_added = ensure_tutor_llm_headers(workbook, tutor_llm)
-        if columns_added or model_headers_added:
-            _save()
         return {
             "ok": True,
             "mode": "offline",
             "workbook": str(workbook_path),
             "columns_added": columns_added,
-            "model_headers_added": model_headers_added,
-            "tutor_llm": tutor_llm,
-            "judge_llm": judge_llm,
+            "model_headers_added": [],
+            "tutor_llm": None,
+            "judge_llm": judge_model or None,
             "targets_total": len(targets),
             "targets_pending": len(pending),
             "by_level": {
@@ -483,6 +538,7 @@ def run_manual_judge(
             },
             "question_id": reference["question_id"],
             "log_path": str(log_path),
+            "backup": None,
             "note": "Offline: keine Netzwerkaufrufe, keine LLM-Bewertungen geschrieben.",
         }
 
@@ -503,17 +559,29 @@ def run_manual_judge(
     config_sha256 = body.get("config_sha256")
     judge_rule = body.get("manual_judge_rule_id")
     judge_model_configured = body.get("judge_model")
+    judge_parameters = body.get("judge_parameters") or {}
+    max_tokens = judge_parameters.get("max_tokens")
+    if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < MIN_JUDGE_MAX_TOKENS:
+        raise ManualJudgeError(
+            "EVALUATION_JUDGE_MAX_TOKENS=" + repr(max_tokens) + " liegt unter "
+            + str(MIN_JUDGE_MAX_TOKENS) + " (Befund I-15: Truncation/502 möglich)"
+        )
+    if expected_config_sha256 and config_sha256 != expected_config_sha256:
+        raise ManualJudgeError(
+            "Konfigurationsdrift: erwartet " + expected_config_sha256 + ", Server meldet "
+            + repr(config_sha256) + " — kein Schreibvorgang"
+        )
+    generator_rule_settings = _generator_rule_settings(body)
 
     generation = (body.get("configuration") or {}).get("generation") or {}
-    tutor_llm = generation.get("model")
-    judge_llm = judge_model_configured
-    if not tutor_llm or not judge_llm:
-        # Autoritativ sind die Serverwerte; nur für fehlende Angaben greift
-        # die lokale Konfiguration als Ersatzquelle.
-        local_tutor, local_judge = configured_model_names()
-        tutor_llm = tutor_llm or local_tutor
-        judge_llm = judge_llm or local_judge
-    model_headers_added = ensure_tutor_llm_headers(workbook, tutor_llm)
+    tutor_llm = generation.get("model")  # nur Information; E2 je Zeile ist autoritativ
+    judge_llm = judge_model or judge_model_configured
+    if not judge_llm:
+        raise ManualJudgeError(
+            "Kein Judge-Modell: JUDGE_MODEL setzen oder EVALUATION_JUDGE_LLM am Server konfigurieren"
+        )
+    # Nur Titel (E1/F1/G1/H1); keine Modellwerte in E2 schreiben (I-06).
+    model_headers_added = ensure_tutor_llm_headers(workbook, None)
     if columns_added or model_headers_added:
         _save()
 
@@ -558,9 +626,12 @@ def run_manual_judge(
             reference,
             expected_correctness,
             expected_errors.get(target["student_answer"]),
+            generator_rule_settings=generator_rule_settings,
+            judge_model=judge_model or None,
         )
         attempted += 1
         url = base_url.rstrip("/") + "/api/evaluation/manual-judge"
+        sent_utc = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         status, body, error, detail = dispatch("POST", url, payload, timeout)
         if status == 200 and isinstance(body, dict) and "manual_judgement" in body:
             # Beobachteter Alias ist authoritative; gleich dem gespeicherten
@@ -609,6 +680,7 @@ def run_manual_judge(
                 "rule_id": body.get("manual_judge_rule_id"),
                 "outcome": "written",
                 "http_status": status,
+                "sent_utc": sent_utc,
             })
             continue
         record = {
@@ -655,6 +727,7 @@ def run_manual_judge(
         "judge_rule": judge_rule,
         "judge_model_configured": judge_model_configured,
         "log_path": str(log_path),
+        "backup": backup_state["path"],
         "note": (
             "Manuelle-Skala-Bewertung: Kalibrierungsartefakt, getrennt von Human- "
             "und rubric-1.0-Ratings; keine Forschungskennzahl."

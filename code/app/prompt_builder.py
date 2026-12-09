@@ -137,6 +137,11 @@ NICHT ERLAUBT:
                     "Uebersetze dazu gegebene Berechnungssyntax wie exp(x), "
                     "* oder ^ in mathematische LaTeX-Notation."
                 )
+            # TUTOR_EXTRA_RULES (B0): erst "all", dann Regeln der aktuellen Stufe;
+            # vor der Ausgabeformat-Regel. Literale Textdaten, keine Templates.
+            rules.extend(config.TUTOR_EXTRA_RULES.get("all", []))
+            rules.extend(config.TUTOR_EXTRA_RULES.get(str(hint_level), []))
+
 
         if config.TUTOR_RESPONSE_FORMAT == "structured":
             rules.append(

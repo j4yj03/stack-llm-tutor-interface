@@ -317,8 +317,19 @@ def test_ensure_llm_columns_renames_legacy_and_removes_prompt_column(tmp_path):
     workbook.close()
 
 
+def _prefill_tutor_alias(path, alias):
+    """Simuliert den Tutor-Lauf: E2 je Blatt ist der gespeicherte Generatoralias (I-06)."""
+    workbook = openpyxl.load_workbook(path)
+    for name in ("R01", "R02"):
+        workbook[name].cell(row=1, column=5, value=TUTOR_LLM_TITLE)
+        workbook[name].cell(row=2, column=5, value=alias)
+    workbook.save(path)
+
+
 @pytest.mark.skipif(openpyxl is None, reason="openpyxl nicht installiert")
-def test_offline_run_adds_columns_without_network(monkeypatch, tmp_path):
+def test_offline_run_is_read_only_and_reports_plan(monkeypatch, tmp_path):
+    # I-08: der Offline-Plan schreibt die Mappe nie und liest keine lokalen
+    # Modellaliase (kein configured_model_names mehr).
     workbook_path = tmp_path / "arbogen.xlsx"
     _build_fixture_workbook(workbook_path)
     before = workbook_path.read_bytes()
@@ -335,30 +346,17 @@ def test_offline_run_adds_columns_without_network(monkeypatch, tmp_path):
         task_path=COS_TASK,
         execute_live=False,
         transport=forbid_network,
+        judge_model="judge-requested",
     )
     assert result["mode"] == "offline"
     assert result["targets_total"] == 4
     assert result["targets_pending"] == 4
     assert result["columns_added"] == ["R01", "R02"]
-    assert result["model_headers_added"] == ["R01", "R02"]
-    assert result["tutor_llm"] == "tutor-test-alias"
-    assert result["judge_llm"] == "judge-test-alias"
-    workbook = openpyxl.load_workbook(workbook_path)
-    assert workbook["R01"].cell(row=6, column=7).value == JUDGE_BEWERTUNG_HEADER
-    assert workbook["R01"].cell(row=7, column=7).value is None
-    assert workbook["R01"].cell(row=6, column=9).value is None
-    assert workbook["R01"].cell(row=7, column=9).value is None
-    assert workbook["R01"].cell(row=1, column=5).value == TUTOR_LLM_TITLE
-    assert workbook["R01"].cell(row=2, column=5).value == "tutor-test-alias"
-    assert workbook["R01"].cell(row=1, column=6).value == JUDGE_LLM_TITLE
-    # Judge-Alias wird offline bewusst NICHT global gesetzt (je Blatt im Judge-Lauf).
-    assert workbook["R01"].cell(row=2, column=6).value is None
-    assert workbook["R01"].cell(row=1, column=7).value == JUDGE_PROMPT_TITLE
-    assert workbook["R01"].cell(row=2, column=7).value is None
-    assert workbook["R01"].cell(row=1, column=8).value == JUDGE_USERPROMPT_TITLE
-    assert workbook["R01"].cell(row=2, column=8).value is None
-    workbook.close()
-    assert workbook_path.read_bytes() != before
+    assert result["model_headers_added"] == []
+    assert result["tutor_llm"] is None
+    assert result["judge_llm"] == "judge-requested"
+    assert workbook_path.read_bytes() == before
+    assert not (tmp_path / "backups").exists()
 
 
 @pytest.mark.skipif(openpyxl is None, reason="openpyxl nicht installiert")
@@ -373,6 +371,7 @@ def test_live_run_writes_ratings_and_protects_filled_cells(monkeypatch, tmp_path
             return 200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "judge_model": "judge-alias",
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
@@ -392,6 +391,7 @@ def test_live_run_writes_ratings_and_protects_filled_cells(monkeypatch, tmp_path
                 "judge_model": "judge-alias" + suffix,
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "prompt_messages": [
                     {"role": "system", "content": "JUDGE-SYSTEMPROMPT"},
                     {"role": "user", "content": "konzext" + suffix},
@@ -423,7 +423,7 @@ def test_live_run_writes_ratings_and_protects_filled_cells(monkeypatch, tmp_path
     assert result["tutor_llm"] == "tutor-alias"
     assert result["judge_llm"] == "judge-alias"
     assert workbook["R02"].cell(row=1, column=5).value == TUTOR_LLM_TITLE
-    assert workbook["R02"].cell(row=2, column=5).value == "tutor-alias"
+    assert workbook["R02"].cell(row=2, column=5).value is None  # Judge schreibt E2 nie (I-06)
     assert workbook["R02"].cell(row=1, column=6).value == JUDGE_LLM_TITLE
     assert workbook["R02"].cell(row=2, column=6).value == "judge-alias"
     assert workbook["R01"].cell(row=1, column=7).value == JUDGE_PROMPT_TITLE
@@ -482,6 +482,7 @@ def test_live_run_rejects_same_model_judge_preflight(monkeypatch, tmp_path):
     Lauf ab, bevor ein Request gesendet wird (Same-Model-Pass-Schutz)."""
     workbook_path = tmp_path / "arbogen.xlsx"
     _build_fixture_workbook(workbook_path)
+    _prefill_tutor_alias(workbook_path, "tutor-alias")
     monkeypatch.setenv("EVALUATION_LLM_API_KEY", "private-test-token")
     posts = []
 
@@ -490,6 +491,7 @@ def test_live_run_rejects_same_model_judge_preflight(monkeypatch, tmp_path):
             return 200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "judge_model": "tutor-alias",
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
@@ -501,6 +503,7 @@ def test_live_run_rejects_same_model_judge_preflight(monkeypatch, tmp_path):
             "manual_judgement": {"bewertung": 5, "begruendung": "x"},
             "judge_model": "tutor-alias", "config_sha256": "abc",
             "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+        "judge_parameters": {"max_tokens": 3000},
         }, None, ""
 
     with pytest.raises(ManualJudgeError, match="verschieden"):
@@ -524,6 +527,7 @@ def test_live_run_rejects_same_model_judge_from_response(monkeypatch, tmp_path):
     der Konflikt bleibt als alias_conflict im Log."""
     workbook_path = tmp_path / "arbogen.xlsx"
     _build_fixture_workbook(workbook_path)
+    _prefill_tutor_alias(workbook_path, "tutor-alias")
     monkeypatch.setenv("EVALUATION_LLM_API_KEY", "private-test-token")
 
     def transport(method, url, payload, timeout):
@@ -531,6 +535,7 @@ def test_live_run_rejects_same_model_judge_from_response(monkeypatch, tmp_path):
             return 200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "judge_model": "judge-alias",
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
@@ -541,6 +546,7 @@ def test_live_run_rejects_same_model_judge_from_response(monkeypatch, tmp_path):
             "manual_judgement": {"bewertung": 5, "begruendung": "x"},
             "judge_model": "tutor-alias", "config_sha256": "abc",
             "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+        "judge_parameters": {"max_tokens": 3000},
         }, None, ""
 
     with pytest.raises(ManualJudgeError, match="verschieden"):
@@ -574,6 +580,7 @@ def test_live_run_skips_review_ids_and_writes_rest(monkeypatch, tmp_path):
             return 200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
                     "generation": {"model": "tutor-alias"},
@@ -584,6 +591,7 @@ def test_live_run_skips_review_ids_and_writes_rest(monkeypatch, tmp_path):
             "manual_judgement": {"bewertung": 4, "begruendung": "ok-" + payload["review_id"]},
             "judge_model": "judge-alias", "config_sha256": "abc",
             "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+        "judge_parameters": {"max_tokens": 3000},
         }, None, ""
 
     result = run_manual_judge(
@@ -663,6 +671,7 @@ def test_live_run_writes_judge_alias_per_sheet(monkeypatch, tmp_path):
             return 200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
                     "generation": {"model": "tutor-alias"},
@@ -675,6 +684,7 @@ def test_live_run_writes_judge_alias_per_sheet(monkeypatch, tmp_path):
             "judge_model": judge,
             "config_sha256": "abc",
             "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+            "judge_parameters": {"max_tokens": 3000},
             "prompt_messages": [
                 {"role": "system", "content": "SYSTEM-" + judge},
                 {"role": "user", "content": "USER-" + payload["review_id"]},
@@ -723,6 +733,7 @@ def test_live_run_renames_legacy_titles_and_keeps_unrated_alias(monkeypatch, tmp
             return 200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
                     "generation": {"model": "tutor-alias"},
@@ -734,6 +745,7 @@ def test_live_run_renames_legacy_titles_and_keeps_unrated_alias(monkeypatch, tmp
             "judge_model": "judge-neu",
             "config_sha256": "abc",
             "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+            "judge_parameters": {"max_tokens": 3000},
             "prompt_messages": [
                 {"role": "system", "content": "SYSTEM-NEU"},
                 {"role": "user", "content": "USER-NEU"},
@@ -780,6 +792,7 @@ def test_live_run_aborts_on_rate_limit(monkeypatch, tmp_path):
             return 200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
                     "generation": {"model": "tutor-alias"},
@@ -815,6 +828,7 @@ def test_live_run_logs_server_detail_on_http_error(monkeypatch, tmp_path):
             return 200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
                     "generation": {"model": "tutor-alias"},
@@ -851,6 +865,7 @@ def test_live_run_logs_raw_body_without_detail_field(monkeypatch, tmp_path):
             return 200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": MANUAL_JUDGE_RULE_ID,
+                "judge_parameters": {"max_tokens": 3000},
                 "configuration": {
                     "hint_policy": {str(level): HintPolicy().get(level) for level in range(5)},
                     "generation": {"model": "tutor-alias"},

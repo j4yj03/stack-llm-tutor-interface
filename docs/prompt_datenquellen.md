@@ -113,6 +113,7 @@ flowchart TD
 | Wortlimit | höchstens `{max_words}` Wörter | `TUTOR_ENFORCE_WORD_LIMIT` + Stufe |
 | Aktivierung | möglichst eine aktivierende Rückfrage | `TUTOR_ASK_ACTIVATING_QUESTION` |
 | LaTeX | Formeln als `\( ... \)` / `$$ ... $$` | `TUTOR_LATEX_NOTATION` |
+| Zusatzregeln | `all`, dann Regeln der aktuellen Stufe (nur Tutormodus, vor der Ausgabeformat-Regel) | `TUTOR_EXTRA_RULES` |
 | Ausgabeformat | nur den Tutorhinweis (bzw. striktes JSON bei `structured`) | `TUTOR_RESPONSE_FORMAT` |
 
 ## User-Nachricht — Abschnitte und Gating

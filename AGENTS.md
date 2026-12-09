@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Last synchronized with the workspace implementation: 2026-10-02.
+Last synchronized with the workspace implementation: 2026-12-09.
 This describes the prototype, not a guarantee about deployment configuration.
 
 ## Purpose
@@ -120,6 +120,7 @@ stack-llm-tutor-interface/
 │   │   ├── task_cases.py
 │   │   ├── real_cases.py
 │   │   ├── manual_export.py
+│   │   ├── manual_experiment.py    # Experimentordner, Tutor-/Judge-Runde, Ergebnisse
 │   │   ├── manual_judge.py
 │   │   ├── extract_summary.py
 │   │   ├── judge.py
@@ -128,8 +129,9 @@ stack-llm-tutor-interface/
 │   │   ├── experiments/            # explicit conditions; older protocol-1 presets
 │   │   ├── notebooks/
 │   │   │   ├── testbench.ipynb
-│   │   │   ├── manuelle_runde.ipynb
-│   │   │   ├── llm_bewertung.ipynb
+│   │   │   ├── experiment.ipynb        # konsolidiertes manuelles Experiment (Demo-Standard)
+│   │   │   ├── manuelle_runde.ipynb    # Legacy, Rückbau nach Smoke-Test ausstehend
+│   │   │   ├── llm_bewertung.ipynb     # Legacy, Rückbau nach Smoke-Test ausstehend
 │   │   │   ├── auswertung.ipynb
 │   │   │   └── README.md
 │   │   ├── imports/                # raw exports, git-ignored
@@ -439,6 +441,7 @@ Runtime controls and defaults (full reference: `code/config/README.md`):
 | `TUTOR_POLICY_MODE`, `TUTOR_RESPONSE_FORMAT` | `tutor`, `text`; `tutor\|general`, `text\|structured` |
 | `TUTOR_RULES_ID` | Nonempty `default-policy` label, not proof of identical rules |
 | `TUTOR_ASK_ACTIVATING_QUESTION`, `TUTOR_HIDE_HINT_LEVEL`, `TUTOR_ENFORCE_WORD_LIMIT`, `TUTOR_LATEX_NOTATION` | All true; optional tutor prompt rules, not production output filtering |
+| `TUTOR_EXTRA_RULES` | Empty; JSON object with `all` or stage keys and 1-8 literal rules each; tutor mode only; included in `tutor_rules.extra_rules` only when set |
 | `TUTOR_STAGE0_CONTEXT_OPTIONS` | `question_text,student_answer,learning_goals,math_rules,chat_history`; cap only, never enable a disabled request flag |
 | `TUTOR_ADAPTIVE_ENABLED`, `TUTOR_ADAPTIVE_AFTER_SECONDS` | False, `120`; finite nonnegative threshold |
 | `TUTOR_ADAPTIVE_STEP`, `TUTOR_ADAPTIVE_MAX_LEVEL` | `1`, active maximum; positive integer step, ceiling within range |
@@ -1026,6 +1029,7 @@ chats on the server, so use an isolated Tutor instance with its own database.
 | `task_cases.py` | Offline case derivation from explicit authored task examples, never STACK/PRT evidence |
 | `real_cases.py` | Offline import of real authorized exam attempts (response_origin `real_attempt`, actual STACK scores, reference stays `pending`; hypotheses live only in `evaluation_only`/display artifacts, never in tutor payloads) |
 | `manual_export.py` | Offline XLSX review-workbook generator in the AZ layout, observed context/system prompt copied from a template workbook, CAS notation from the export; level-row headers B "Hilfestufen Promt", C "LLM Tutor Antwort", D "Token (geschätzt)", E/F ratings; adds per-sheet model-identity headers E1/E2 (tutor `TUTOR_LLM_MODEL`), the system-prompt title D1 "Tutor LLM Systempromt" plus the uniform titles F1 "Judge LLM", G1 "Judge LLM Systempromt", H1 "Judge LLM Userpromt"; the judge alias (F2) is deliberately NOT written at build time — it belongs per sheet to the judge run; legacy titles ("Evaluations LLM", "Evaluations Systempromt", "Judge Systempromt", "Judge Userpromt") are renamed on the next run |
+| `manual_experiment.py` | Konsolidiertes manuelles Experiment (`experiment.ipynb`): `EXPERIMENT_ID`-Ordner `runs/manual/<ID>/` mit Kopie der Vorlage (`workbook.xlsx`, Vorlage nie beschrieben), Manifest `experiment.json` (`manual-experiment-1`, Identitäts- und Konfigurationsdrift-Prüfung), strikte Standardkontext-/Konsistenzprüfung, `normalize_template` (Trockenlauf, Schreiben nur ausdrücklich), Tutor-Runde über injizierbaren Transport (429/Transport/3 Fehler in Folge brechen ab; E2 nur bei gleichem Modell; `tutor_responses.jsonl`; ein Backup je Sitzung), Provider-Abgleich mit zwei separat steuerbaren Schaltern direkt nach Tutor- bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`, `TRANSFER_PROVIDER_USAGE_JUDGE`); der Tutor-Abgleich überschreibt Spalte D mit gemessenen Tokens und EUR (nur bei passendem Antworthash), der Judge-Abgleich schreibt nur CSV (`provider_usage_log.csv`); Fehler brechen den Batch nicht ab, Judge-Wrapper, Ergebnistabellen (Human und Judge getrennt, fehlende Werte als NaN). Keine direkten Provider-Aufrufe, kein `app.main`, keine Datenbank. |
 | `manual_judge.py` | Manual-scale (0-5 + reason) LLM rating of the review workbook through the protected `manual-judge` route; offline plan/headers only, live gated by `--execute-live` and the client token; requires `manual-judge-1.1` from the server and enforces a judge alias different from the sheet's saved "Tutor LLM" alias (E2; fail-fast preflight and `alias_conflict` log record on the observed response alias); ensures the tutor/titles headers idempotently (tutor alias live from the protected configuration), writes the judge alias (F2 "Judge LLM") PER SHEET from the observed response — never for all sheets at once, because one workbook may contain several judge models; writes the judge system prompt to G2 ("Judge LLM Systempromt") and the user part of the judge prompt to H2 ("Judge LLM Userpromt", first rated row of the sheet, filled H2 stays) and records `server_detail` for HTTP error responses; the former per-row prompt column I ("LLM Promt") is no longer written and is removed from legacy workbooks on the next run; rating headers G6/H6 are "Judge LLM Bewertung"/"Judge LLM Begründung" (legacy "LLM Bewertung"/"LLM Begründung" renamed on the next run) |
 | `judge.py` | Offline judge preparation, independent live gate, separate model ratings/reports and optional human disagreements |
 | `extract_summary.py` | Offline extraction of the computed values (no formulas, `data_only=True`) from the `Übersicht` sheet of a review workbook into `<workbook>_summary.xlsx`; keeps basic formatting and column widths; used for the blinded human re-rating of the real round, where the judge columns are hidden with white font (white font survives the copy); Windows helper `docs/eval/manuell_erstantworten/extract_summary.bat`; the `Übersicht` columns J–R themselves are user-managed `INDIRECT` formulas referencing the Rxx sheets and are never written by code |
@@ -1617,7 +1621,15 @@ testing the full notebook workflow. These tests must remain entirely offline:
 - Notebook: output-free committed cells, offline Run All from its own
   directory, analysis using only snapshots, mocked live/rating/report roundtrip
 
-`notebooks/manuelle_runde.ipynb` is the interactive manual-round helper: it
+`notebooks/experiment.ipynb` is the consolidated manual experiment (Revision 5 of
+`docs/plan_experiment_notebook_pipeline_auswertung.md`, Teil A): one `EXPERIMENT_ID`,
+Demo by default, Tutor and Judge batches only through explicit buttons after the
+`MODE='live'`/`EXECUTE_LIVE=True` gate and `CONFIRM_ISOLATED_TUTOR=True`. It does not
+replace the protocol-2 testbench (no condition matrix, `rubric-1.0`, `compare_runs`
+in the notebook; these remain available through the library and CLI).
+
+`notebooks/manuelle_runde.ipynb` is the interactive manual-round helper (legacy; removal
+after the user's smoke test, plan A.7): it
 reads the AZ-layout workbook, submits answers per selected hint level through
 `POST /api/tutor/start` with the sheet's own context flags, and writes the
 tutor answer into the level row plus the level-specific part of the observed

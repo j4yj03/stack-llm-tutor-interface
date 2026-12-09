@@ -385,7 +385,8 @@ def test_llm_notebook_demo_runs_offline(monkeypatch, tmp_path):
     result = namespace["run_judge"](limit=2)
     assert result["mode"] == "offline"
     assert result["targets_total"] == 4
-    assert source.read_bytes() != before  # Spaltenkoepfe F/G wurden ergänzt
+    # I-08: der Offline-Plan ist read-only; Spaltenköpfe werden erst live geschrieben.
+    assert source.read_bytes() == before
     results_df = namespace["load_results"]()
     assert len(results_df) == 4
     assert results_df["LLM"].isna().all()
@@ -406,6 +407,7 @@ def test_llm_notebook_live_writes_and_compares_with_human(monkeypatch, tmp_path)
             return _FakeResponse(200, {
                 "config_sha256": "abc",
                 "manual_judge_rule_id": "manual-judge-1.1",
+                "judge_parameters": {"max_tokens": 3000},
                 "judge_model": "judge-alias",
                 "configuration": {
                     "hint_policy": {
@@ -424,6 +426,7 @@ def test_llm_notebook_live_writes_and_compares_with_human(monkeypatch, tmp_path)
                                      "begruendung": "B-" + payload["review_id"]},
                 "judge_model": "judge-alias", "config_sha256": "abc",
                 "manual_judge_rule_id": "manual-judge-1.1",
+            "judge_parameters": {"max_tokens": 3000},
             })
         return fallback(self, method, url, **kwargs)
 
