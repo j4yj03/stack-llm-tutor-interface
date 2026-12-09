@@ -120,6 +120,30 @@ vorhanden; die Logbestände der beiden Pässe sind nicht konsolidiert.)
   Kalibrierungsschritt; das Notebook `llm_bewertung.ipynb` berechnet ihn,
   sobald die menschlichen Bewertungen eingetragen sind.
 
+## Blinde Nachbewertung durch externe Bewertungsperson (2026-12-09)
+
+Zusätzlich zur workbook-eigenen menschlichen Bewertung (Spalten E/F) und als
+unabhängige Kalibrierung gegen die Judge-Kriterien wurde eine **geblindete
+Menschlichbewertung** der Tutorantworten vorbereitet:
+
+- Die Übersicht der Realrunde (`real_klausur_erstantworten.xlsx`, Spalten J–R
+  mit `INDIRECT`-Formeln auf die Rxx-Blätter) wurde mit
+  `code/evaluation/extract_summary.py` (Windows: `extract_summary.bat`) in
+  `real_klausur_erstantworten_summary.xlsx` überführt — nur berechnete Werte,
+  keine Formeln.
+- In der Summary-Datei sind die Judge-Spalten **Q/R** ("Judge LLM Bewertung
+  (Stufe 0)"/"Judge LLM Begründung (Stufe 0)") mit **weißer Schrift**
+  unsichtbar gemacht, damit die menschliche Nachbewertung (Spalten **M/N**
+  "Menschliche Bewertung (0-5)"/"Menschliche Bewertung Grund") nicht durch
+  die Judge-Ergebnisse voreingenommen ist.
+- Bewertet wird nach den Kriterien des Judge-Laufs (`manual-judge-1.1`-Regelskala,
+  Anker: [auswertung_erstantworten_AZ.md](auswertung_erstantworten_AZ.md));
+  Anfrageentwurf an die Bewertungsperson:
+  `manuell_erstantworten/email_professor_blind_rating.md`.
+- Die geblindeten Ergebnisse bleiben ein **separates Kalibrierungsartefakt**:
+  nie mit den Arbeitsbuch-Spalten E/F (eigene Runde), G/H (Judge) oder in
+  `ratings.jsonl`/Forschungskennzahlen mischen.
+
 ## Artefakte
 
 | Artefakt | Ort |
@@ -130,3 +154,7 @@ vorhanden; die Logbestände der beiden Pässe sind nicht konsolidiert.)
 | Serverroute | `POST /api/evaluation/manual-judge` (`app/evaluation_api.py`, `manual-judge-1.0`) |
 | Client/CLI | `evaluation/manual_judge.py`, `python -m evaluation manual-judge` |
 | Notebook (Zyklushälfte 2) | `code/evaluation/notebooks/llm_bewertung.ipynb` |
+| Realrunde-Arbeitsbuch mit Übersicht-Spalten J–R (Formeln) | `docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx` |
+| Summary-Extraktion (berechnete Werte, Judge Q/R weiß = geblindet) | `docs/eval/manuell_erstantworten/real_klausur_erstantworten_summary.xlsx` |
+| Extraktions-Skript + Windows-Helper | `code/evaluation/extract_summary.py`, `docs/eval/manuell_erstantworten/extract_summary.bat` |
+| Anfrageentwurf geblindete Nachbewertung | `docs/eval/manuell_erstantworten/email_professor_blind_rating.md` |

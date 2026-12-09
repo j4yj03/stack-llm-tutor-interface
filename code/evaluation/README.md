@@ -472,6 +472,15 @@ LLM Userpromt"**. Der Judge-Alias (F2) wird bewusst **nicht** beim Export gesetz
 er gehört je Blatt einzeln in den Judge-Lauf, weil eine Mappe mehrere
 Judge-Modelle enthalten kann.
 
+Die Übersicht-Spalten **J-R** (Tutor LLM, Tutor LLM Systempromt, Tutor LLM
+Antwort (Stufe 0), Menschliche Bewertung (0-5), Menschliche Bewertung Grund,
+Judge LLM Systempromt, Judge LLM, Judge LLM Bewertung (Stufe 0), Judge LLM
+Begründung (Stufe 0)) enthalten Excel-Formeln, die Werte aus den R-Blättern
+referenzieren (z. B. `=INDIRECT("'" & B2 & "'!E2")`). Diese Spalten werden
+**nicht** vom Code geschrieben, sondern dienen der manuellen Übersicht und
+Auswertung. Für die Extraktion der berechneten Werte (ohne Formeln) steht das
+Skript `extract_summary.py` zur Verfügung.
+
 Research-Konsequenzen: Fehlende Versuchsstatuswerte sind ein Fehler, keine
 Schätzung. Eine 33-Versuche-Verteilung gehört ins Arbeitsbuch; der
 automatisierte Live-Lauf sollte aus Budgetgruenden eine dokumentierte
@@ -556,6 +565,28 @@ Lauf erneut starten — Resume überspringt gefüllte F/G-Zellen, Fehlzeilen
 werden erneut versucht. Ein End-to-End-Durchlauf über 155 Zeilen (mit
 Resume-Neustarts) erzeugt je Stufe eine vollständige 0-5-Verteilung im
 Arbeitsbuch; Human- (D/E) und LLM-Spalten bleiben getrennt.
+
+### Summary-Extraktion
+
+Das Skript `extract_summary.py` extrahiert die berechneten Werte (ohne Formeln)
+aus der Übersicht-Seite einer Excel-Arbeitsmappe und schreibt sie in eine neue
+Zusammenfassungsdatei:
+
+```bash
+# Extrahiert Übersicht-Werte aus real_klausur_erstantworten.xlsx
+# nach real_klausur_erstantworten_summary.xlsx
+python evaluation/extract_summary.py \
+    ../docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx
+
+# Mit explizitem Ausgabepfad
+python evaluation/extract_summary.py \
+    ../docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx \
+    -o my_summary.xlsx
+```
+
+Das Skript liest die Mappe mit `data_only=True` und kopiert nur die berechneten
+Zellwerte (keine Formeln) inklusive grundlegender Formatierung. Die Ausgabe
+enthält nur das Blatt "Übersicht" mit denselben Spalten A-R wie die Quelle.
 
 ### CLI
 

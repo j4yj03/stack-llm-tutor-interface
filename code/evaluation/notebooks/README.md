@@ -13,6 +13,7 @@ flowchart LR
     B --> C["llm_bewertung.ipynb<br/>Tutorantworten → Judge → Spalten F/G"]
     C --> D["Menschliche Bewertung<br/>Spalten D/E in Excel"]
     D --> E["llm_bewertung.ipynb<br/>Vergleich Human ↔ LLM"]
+    E --> F["extract_summary.py<br/>Übersicht → Summary-Datei"]
 ```
 
 | Notebook | Aufgabe | Modi |
@@ -36,6 +37,19 @@ angezeigt oder gespeichert.
 
 Ergebnisdokumentation der realen Runde:
 [auswertung_llm_bewertung_realrunde.md](../../../docs/eval/auswertung_llm_bewertung_realrunde.md).
+
+Nach Abschluss der Bewertung kann die Übersicht-Seite (Spalten A-R, inklusive
+der Formeln, die Werte aus den R-Blättern referenzieren) mit dem Skript
+`extract_summary.py` in eine Summary-Datei mit berechneten Werten (ohne
+Formeln) extrahiert werden:
+
+```bash
+python evaluation/extract_summary.py \
+    ../docs/eval/manuell_erstantworten/real_klausur_erstantworten.xlsx
+```
+
+Das Skript erzeugt `real_klausur_erstantworten_summary.xlsx` mit nur der
+Übersicht und den berechneten Werten.
 
 ## Forschungs-Testbench
 

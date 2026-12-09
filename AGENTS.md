@@ -120,6 +120,8 @@ stack-llm-tutor-interface/
 │   │   ├── task_cases.py
 │   │   ├── real_cases.py
 │   │   ├── manual_export.py
+│   │   ├── manual_judge.py
+│   │   ├── extract_summary.py
 │   │   ├── judge.py
 │   │   ├── __main__.py
 │   │   ├── data/                   # cases JSONL and context profiles
@@ -182,6 +184,9 @@ Current documentation:
 - Manual evaluation: `docs/eval/auswertung_erstantworten_AZ.md`,
   `docs/eval/manual_zu_automatisch.md`, `docs/eval/automatisierung_realplan.md`
 - LLM rating of the real round: `docs/eval/auswertung_llm_bewertung_realrunde.md`
+- Blinded human re-rating of the real round: summary workbook via
+  `code/evaluation/extract_summary.py` (judge columns hidden with white font);
+  request draft `docs/eval/manuell_erstantworten/email_professor_blind_rating.md`
 - Prompt composition: `docs/prompt_datenquellen.md`
 - Moodle field integration: `code/moodle/README.md`
 - Research documents: `docs/expose/expose_4.pdf`, `docs/literatur/literatur.md`
@@ -1023,6 +1028,7 @@ chats on the server, so use an isolated Tutor instance with its own database.
 | `manual_export.py` | Offline XLSX review-workbook generator in the AZ layout, observed context/system prompt copied from a template workbook, CAS notation from the export; level-row headers B "Hilfestufen Promt", C "LLM Tutor Antwort", D "Token (geschätzt)", E/F ratings; adds per-sheet model-identity headers E1/E2 (tutor `TUTOR_LLM_MODEL`), the system-prompt title D1 "Tutor LLM Systempromt" plus the uniform titles F1 "Judge LLM", G1 "Judge LLM Systempromt", H1 "Judge LLM Userpromt"; the judge alias (F2) is deliberately NOT written at build time — it belongs per sheet to the judge run; legacy titles ("Evaluations LLM", "Evaluations Systempromt", "Judge Systempromt", "Judge Userpromt") are renamed on the next run |
 | `manual_judge.py` | Manual-scale (0-5 + reason) LLM rating of the review workbook through the protected `manual-judge` route; offline plan/headers only, live gated by `--execute-live` and the client token; requires `manual-judge-1.1` from the server and enforces a judge alias different from the sheet's saved "Tutor LLM" alias (E2; fail-fast preflight and `alias_conflict` log record on the observed response alias); ensures the tutor/titles headers idempotently (tutor alias live from the protected configuration), writes the judge alias (F2 "Judge LLM") PER SHEET from the observed response — never for all sheets at once, because one workbook may contain several judge models; writes the judge system prompt to G2 ("Judge LLM Systempromt") and the user part of the judge prompt to H2 ("Judge LLM Userpromt", first rated row of the sheet, filled H2 stays) and records `server_detail` for HTTP error responses; the former per-row prompt column I ("LLM Promt") is no longer written and is removed from legacy workbooks on the next run; rating headers G6/H6 are "Judge LLM Bewertung"/"Judge LLM Begründung" (legacy "LLM Bewertung"/"LLM Begründung" renamed on the next run) |
 | `judge.py` | Offline judge preparation, independent live gate, separate model ratings/reports and optional human disagreements |
+| `extract_summary.py` | Offline extraction of the computed values (no formulas, `data_only=True`) from the `Übersicht` sheet of a review workbook into `<workbook>_summary.xlsx`; keeps basic formatting and column widths; used for the blinded human re-rating of the real round, where the judge columns are hidden with white font (white font survives the copy); Windows helper `docs/eval/manuell_erstantworten/extract_summary.bat`; the `Übersicht` columns J–R themselves are user-managed `INDIRECT` formulas referencing the Rxx sheets and are never written by code |
 | `__main__.py` | CLI: `cases-from-tasks`, `cases-from-export`, `manual-export`, `manual-judge`, `validate`, `plan`, `run`, `check`, `review-export`, `review-import`, `report`; no judge subcommands |
 
 #### Cases and research readiness
@@ -1656,6 +1662,26 @@ a backup before the first write, and logs live calls in `tutor_log.csv`.
 Demo mode is the committed default and performs no network or file writes;
 tests exercise the roundtrip with a mocked transport and temporary workbook
 copies.
+
+The `Übersicht` sheet of the real-round workbook carries additional columns
+J–R ("Tutor LLM", "Tutor LLM Systempromt", "Tutor LLM Antwort (Stufe 0)",
+"Menschliche Bewertung (0-5)", "Menschliche Bewertung Grund", "Judge LLM
+Systempromt", "Judge LLM", "Judge LLM Bewertung (Stufe 0)", "Judge LLM
+Begründung (Stufe 0)") plus AVG rows; their cells are user-managed `INDIRECT`
+formulas referencing the Rxx sheets (e.g. `=INDIRECT("'" & B2 & "'!E2")`),
+never written or read by code, and the template `vorlage_neue_runde.xlsx`
+mirrors them for new rounds. `code/evaluation/extract_summary.py` (Windows
+helper `docs/eval/manuell_erstantworten/extract_summary.bat`) extracts the
+computed values of that sheet (`data_only=True`, formulas replaced by cached
+results, basic formatting and column widths kept) into
+`<workbook>_summary.xlsx`. For the blinded human re-rating of the real round
+the judge columns in the summary copy are hidden with white font so the
+human ratings (columns M/N) are not biased; the ratings follow the judge
+criteria (`manual-judge-1.1`, anchors per `docs/eval/auswertung_erstantworten_AZ.md`),
+the request draft is `docs/eval/manuell_erstantworten/email_professor_blind_rating.md`.
+Blinded re-ratings remain a separate calibration observation: never pool them
+with the workbook's own human columns (E/F) or the judge columns (G/H), and
+never into `ratings.jsonl` or research metrics.
 
 `test_evaluation_notebook.py` executes trusted repository code cells and uses
 temporary run directories. Optional notebook/SymPy dependencies can produce
