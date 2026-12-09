@@ -203,13 +203,33 @@ class _Runner:
 # Committierter Zustand
 # --------------------------------------------------------------------------
 
+def _committed_notebook_bytes() -> bytes:
+    """Committeter Notebook-Stand (git show HEAD:), nicht die Arbeitskopie.
+
+    Der Nutzer führt Live-Läufe in der Arbeitskopie durch; der Commit-Test
+    prüft deshalb den Repository-Stand (E-A3, Beobachtung N-07). Ohne git
+    (z. B. Archiv ohne .git) dient die Arbeitsdatei als Fallback.
+    """
+    import subprocess
+
+    repo_root = NOTEBOOK.parents[2]
+    relative = NOTEBOOK.relative_to(repo_root.parent)
+    result = subprocess.run(
+        ["git", "-C", str(repo_root), "show", "HEAD:" + relative.as_posix()],
+        capture_output=True,
+    )
+    if result.returncode == 0 and result.stdout:
+        return result.stdout
+    return NOTEBOOK.read_bytes()
+
+
 def test_committed_notebook_is_output_free_and_demo_by_default():
-    raw = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+    raw = json.loads(_committed_notebook_bytes().decode("utf-8"))
     for cell in raw["cells"]:
         if cell["cell_type"] == "code":
             assert cell["outputs"] == []
             assert cell["execution_count"] is None
-    nb = _load()
+    nb = nbformat.reads(_committed_notebook_bytes().decode("utf-8"), as_version=4)
     nbformat.validate(nb)
     config_source = next(source for _index, source in _code_cells(nb) if CONFIG_MARK in source)
     for line in ["MODE = 'demo'", "EXECUTE_LIVE = False", "CONFIRM_ISOLATED_TUTOR = False",

@@ -27,6 +27,7 @@ from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple
 
 import openpyxl
 import pandas as pd
+from openpyxl.utils import get_column_letter, column_index_from_string
 from pydantic import BaseModel, ConfigDict, Field
 
 from evaluation.judge_export import ensure_tutor_llm_headers
@@ -754,6 +755,163 @@ def session_backup(workbook_path: Path, backup_dir: Path, enabled: bool = True) 
     shutil.copy2(workbook_path, target)
     _SESSION_BACKUPS[key] = str(target)
     return target
+
+
+MIRROR_FORMULA = "=Übersicht!{column}{row}"
+_MIRROR_REF = re.compile(r"^=?Übersicht!([A-Z]{1,3})(\d+)$")
+
+
+def _resolve_mirror_cell(value, values_ws):
+    """Löst eine Spiegelformel `=Übersicht!M<n>` auf; sonst den Wert selbst.
+
+    Ohne Excel-Cache (openpyxl-geschriebene Mappen) liefert data_only=None;
+    der Wert steht dann in der referenzierten Übersicht-Zelle. Nicht auflösbare
+    Formeln bleiben None — nichts wird geraten.
+    """
+    if isinstance(value, str) and value.startswith("="):
+        match = _MIRROR_REF.match(value.strip())
+        if match is None:
+            return None
+        return values_ws.cell(
+            row=int(match.group(2)),
+            column=column_index_from_string(match.group(1)),
+        ).value
+    return value
+
+
+def apply_human_mirror_formulas(workbook_path: Path, *, make_backup: bool = True) -> dict:
+    """Stellt E7/F7 je Rxx-Blatt als Formel auf die Übersicht-Spalten M/N.
+
+    Die menschliche Bewertung wird zentral in der Übersicht (Spalten M/N)
+    bzw. in der Summary (Fragebogen) erfasst; E7/F7 spiegeln sie per Formel.
+    Vorhandene Literale in E7/F7 wandern nach M/N (Konflikte werden
+    ausgewiesen, nicht überschrieben). Stufe 0 (Zeile 7) only; die
+    Stufenzeilen 8-11 bleiben direkte Eingaben.
+    """
+    import openpyxl
+
+    workbook_path = Path(workbook_path)
+    if not workbook_path.is_file():
+        raise ExperimentError("Arbeitsmappe nicht gefunden: " + str(workbook_path))
+    workbook = openpyxl.load_workbook(workbook_path)
+    overview = workbook["Übersicht"]
+    moved = conflicts = changed = 0
+    conflicted = []
+    for row in range(2, (overview.max_row or 1) + 1):
+        sheet_name = overview.cell(row=row, column=2).value
+        if not sheet_name or sheet_name not in workbook.sheetnames:
+            continue
+        sheet = workbook[sheet_name]
+        for column, mirror in ((5, 13), (6, 14)):
+            formula = MIRROR_FORMULA.format(column=get_column_letter(mirror), row=row)
+            current = sheet.cell(row=7, column=column).value
+            overview_value = overview.cell(row=row, column=mirror).value
+            if current is None or (isinstance(current, str) and current.startswith("=")):
+                if current != formula:
+                    sheet.cell(row=7, column=column, value=formula)
+                    changed += 1
+                continue
+            if overview_value is None:
+                overview.cell(row=row, column=mirror, value=current)
+                sheet.cell(row=7, column=column, value=formula)
+                moved += 1
+                changed += 1
+            elif str(overview_value) != str(current):
+                conflicts += 1
+                conflicted.append(f"{sheet_name}!{get_column_letter(column)}7")
+    if changed:
+        session_backup(workbook_path, workbook_path.parent / "backups", make_backup)
+        workbook.save(workbook_path)
+    return {
+        "ok": conflicts == 0,
+        "workbook": str(workbook_path),
+        "migrated_to_overview": moved,
+        "formulas_set": changed - moved,
+        "konflikte": conflicts,
+        "konfliktzellen": conflicted,
+    }
+
+
+def import_summary_ratings(directory: Path, summary_path: Optional[Path] = None, *,
+                           overwrite: bool = False, make_backup: bool = True) -> dict:
+    """Übernimmt die menschlichen Bewertungen (M/N) aus der Summary in die Mappe.
+
+    Die Summary (Fragebogen, Zelle 7.1) ist der Eingabeort des Menschen;
+    M/N der Übersicht werden hier mit ihren Werten gefüllt und E7/F7 spiegeln
+    sie per Formel. Haupt- und Summarywerte werden zeilenweise über den
+    Blattnamen (Spalte B) zugeordnet. Bestehende abweichende Werte sind
+    Konflikte und werden nicht still überschrieben (overwrite=True ersetzt
+    sie bewusst).
+    """
+    import openpyxl
+
+    directory = Path(directory)
+    summary_path = Path(summary_path) if summary_path else directory / "derived" / "workbook_summary.xlsx"
+    if not summary_path.is_file():
+        raise ExperimentError(
+            "Summary nicht gefunden: " + str(summary_path)
+            + " — zuerst die Summary als Fragebogen erzeugen (Zelle 7.1)."
+        )
+    summary = openpyxl.load_workbook(summary_path, data_only=True)
+    if "Übersicht" not in summary.sheetnames:
+        raise ExperimentError("Summary enthält kein Blatt 'Übersicht': " + str(summary_path))
+    summary_overview = summary["Übersicht"]
+
+    workbook_path = directory / "workbook.xlsx"
+    if not workbook_path.is_file():
+        raise ExperimentError("Arbeitsmappe nicht gefunden: " + str(workbook_path))
+    workbook = openpyxl.load_workbook(workbook_path)
+    overview = workbook["Übersicht"]
+    rows_by_name = {}
+    for row in range(2, (overview.max_row or 1) + 1):
+        name = overview.cell(row=row, column=2).value
+        if name:
+            rows_by_name[str(name).strip()] = row
+
+    imported = kept = conflicts = overwritten = 0
+    conflicted = []
+    unknown_sheets = []
+    for row in range(2, (summary_overview.max_row or 1) + 1):
+        name = summary_overview.cell(row=row, column=2).value
+        if not name:
+            continue
+        name = str(name).strip()
+        if name not in rows_by_name:
+            unknown_sheets.append(name)
+            continue
+        target_row = rows_by_name[name]
+        for column in (13, 14):
+            summary_value = summary_overview.cell(row=row, column=column).value
+            if summary_value is None or (isinstance(summary_value, str) and not summary_value.strip()):
+                continue
+            main_value = overview.cell(row=target_row, column=column).value
+            if main_value is not None and str(main_value) != str(summary_value):
+                if overwrite:
+                    overview.cell(row=target_row, column=column, value=summary_value)
+                    overwritten += 1
+                    continue
+                conflicts += 1
+                conflicted.append(f"Übersicht!{get_column_letter(column)}{target_row}")
+                continue
+            if main_value is None:
+                overview.cell(row=target_row, column=column, value=summary_value)
+                imported += 1
+            else:
+                kept += 1
+    if imported or conflicts or overwritten:
+        session_backup(workbook_path, directory / "backups", make_backup)
+        workbook.save(workbook_path)
+    return {
+        "ok": conflicts == 0 and not unknown_sheets,
+        "summary": str(summary_path),
+        "workbook": str(workbook_path),
+        "uebernommen": imported,
+        "unveraendert": kept,
+        "ueberschrieben": overwritten,
+        "konflikte": conflicts,
+        "konfliktzellen": conflicted,
+        "unbekannte_blaetter": unknown_sheets,
+    }
 
 
 def _append_csv(path: Path, columns: List[str], row: dict) -> None:
@@ -1581,11 +1739,17 @@ def _int_or_none(value) -> Optional[int]:
 
 
 def load_results(directory: Path) -> pd.DataFrame:
-    """Long-Format je Blatt × Stufe. Fehlende Werte bleiben None (nie 0)."""
+    """Long-Format je Blatt × Stufe. Fehlende Werte bleiben None (nie 0).
+
+    Spiegelformeln (E7/F7 = Übergabe aus Übersicht M/N) werden ohne Excel-Cache
+    gegen die Übersicht aufgelöst; nicht auflösbare Formeln bleiben None.
+    """
     directory = Path(directory)
     manifest = load_manifest(directory)
     workbook = openpyxl.load_workbook(directory / "workbook.xlsx", data_only=True)
+    workbook_formulas = openpyxl.load_workbook(directory / "workbook.xlsx", data_only=False)
     status = read_stack_status(workbook)
+    overview_values = workbook["Übersicht"]
     last_outcome: Dict[Tuple[str, str], str] = {}
     log_path = directory / TUTOR_LOG
     if log_path.exists():
@@ -1604,6 +1768,14 @@ def load_results(directory: Path) -> pd.DataFrame:
             hint = ws.cell(row=row, column=3).value
             token_value = ws.cell(row=row, column=4).value
             measured = parse_measured_tokens(token_value)
+            human_bewertung = _resolve_mirror_cell(
+                workbook_formulas[name].cell(row=row, column=5).value,
+                overview_values,
+            )
+            human_grund = _resolve_mirror_cell(
+                workbook_formulas[name].cell(row=row, column=6).value,
+                overview_values,
+            )
             rows.append({
                 "blatt": name,
                 "stufe": level,
@@ -1614,8 +1786,8 @@ def load_results(directory: Path) -> pd.DataFrame:
                 "tokens_geschätzt": None if measured else _int_or_none(token_value),
                 "tokens_gemessen": measured[0] if measured else None,
                 "kosten_eur": measured[1] if measured else None,
-                "human_bewertung": _int_or_none(ws.cell(row=row, column=5).value),
-                "human_grund": ws.cell(row=row, column=6).value or None,
+                "human_bewertung": _int_or_none(human_bewertung),
+                "human_grund": human_grund,
                 "judge_bewertung": _int_or_none(ws.cell(row=row, column=7).value),
                 "judge_begründung": ws.cell(row=row, column=8).value or None,
                 "letzter_lauf_tutor": last_outcome.get((name, str(level))) or None,

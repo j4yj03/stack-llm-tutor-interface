@@ -62,7 +62,7 @@ Zweitmodellratings bleiben getrennt. Konzept:
 | `rubric.md` | Bewertungsraster (rubric-1.0) mit Skalenankern |
 | `data/` | Profile und aelterer Fixture-Korpus; optional spaeter `cases_research.jsonl` fuer verifizierte externe Bewertung |
 | `experiments/` | Protocol-2-Piloten `rule_comparison.json`, `start_comparison.json`, `adaptation_comparison.json`; historische Protocol-1-Presets bleiben unveraendert |
-| `notebooks/experiment.ipynb` | **Konsolidiertes manuelles Experiment (Teil A, Revision 5)**: eine `EXPERIMENT_ID` je Lauf, Demo-Standard (kein Netz, keine Dateien), Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate; Human in E/F, Judge in G/H, getrennte Ergebnistabellen und CSV-Export unter `runs/manual/<ID>/derived/`. Bibliothek: `evaluation/judge_experiment.py`. Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (nur Bibliothek/CLI). |
+| `notebooks/experiment.ipynb` | **Konsolidiertes manuelles Experiment (Teil A, Revision 5)**: eine `EXPERIMENT_ID` je Lauf, Demo-Standard (kein Netz, keine Dateien), Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate; Human in der Summary (M/N, Spiegel E7/F7), Judge in G/H, getrennte Ergebnistabellen und CSV-Export unter `runs/manual/<ID>/derived/`. Bibliothek: `evaluation/judge_experiment.py`. Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (nur Bibliothek/CLI). |
 | `notebooks/README.md` | Beschreibt alle Notebooks und den manuellen Evaluationszyklus |
 | `notebooks/auswertung.ipynb` | Historischer Offline-Artefaktleser; alte Aggregationen nicht als aktuellen Bedingungsreport behandeln |
 | `imports/` | Rohdaten der späteren STACK-/Moodle-Exporte (git-ignoriert) |
@@ -506,7 +506,11 @@ kopiert `docs/eval/manuell_erstantworten/vorlage_neue_runde.xlsx` nach
 `runs/manual/<EXPERIMENT_ID>/workbook.xlsx` (Pfad über `TUTOR_EVALUATION_RUNS` überschreibbar).
 Die Vorlage wird nie beschrieben. Das Manifest `experiment.json` (`manual-experiment-1`) friert
 Auswahl, Hashes und das angeforderte Tutor-Modell ein; ein Resume mit geänderter Konfiguration
-bricht ab (neue ID verwenden).
+bricht ab (neue ID verwenden). Seit der Umstellung auf den Summary-Fragebogen (2026-12-09,
+Nutzerentscheidung) tragen die Rxx-Blätter in E7/F7 Spiegelformeln
+(`=Übersicht!M<n>`/`=Übersicht!N<n>`) — die menschliche Bewertung der Stufe 0 wird zentral
+in Übersicht M/N erfasst und per Formel gespiegelt; die Vorlage und die bestehenden Mappen
+wurden entsprechend angepasst (Stufenzeilen 8-11 bleiben direkte Eingaben).
 
 - **Vorlage (F2):** Vor der ersten Nutzung muss die Vorlage standardisiert sein
   (`C2` = Standardkontext, `A6` = `Hilfestufe`). Die Notebook-Zelle „Vorlage prüfen“ zeigt den
@@ -516,9 +520,16 @@ bricht ab (neue ID verwenden).
   brechen ab; drei Fehler in Folge ebenfalls. Antworten gehen in `tutor_responses.jsonl`
   (vollständige API-Antwort) und `tutor_log.csv`. E2 wird nur gesetzt, wenn leer oder identisch.
   Live braucht `CONFIRM_ISOLATED_TUTOR=True` (Tutor mit eigener Datenbank).
-- **Judge-Phase:** `manual-judge` über `evaluation/manual_judge.py` (Regel `manual-judge-1.1`).
-  Judge-Alias ≠ Tutor-Alias, Mindest-`max_tokens` 3000 (I-15). Der Plan ist read-only.
-- **Human-Phase:** Bewertung in E, Grund in F; Judge in G/H. Human und Judge werden nie gepoolt.
+- **Judge-Phase:** die manuelle Skala läuft über `evaluation/judge.py` (Regel `manual-judge-1.1`,
+  Route `judge`). Judge-Alias ≠ Tutor-Alias, Mindest-`max_tokens` 3000 (I-15). Der Plan ist read-only.
+- **Summary als Fragebogen (vor der Bewertung):** Nach dem Judge-Batch erzeugt Zelle 7.1 die
+  `derived/workbook_summary.xlsx` (Übersicht-Werte, INDIRECT ohne Cache aufgelöst). Sie wird
+  nur einmal geschrieben; eine bereits vorhandene Summary bleibt erhalten (menschliche
+  Einträge werden nie überschrieben).
+- **Human-Phase:** Der Mensch bewertet **nur die Summary** (Spalten M = Bewertung 0-5,
+  N = Grund, je Blatt-Zeile). Zelle 8.1 übernimmt M/N in die Übersicht der Mappe
+  (Konflikte werden ausgewiesen, nicht still überschrieben); E7/F7 spiegeln sie per Formel.
+  `load_results` löst die Spiegelformeln ohne Excel-Cache auf. Human und Judge werden nie gepoolt.
 - **Ergebnisse:** `load_results` liest die Mappe frisch; Export nach `derived/`
   (`results_long.csv`, `summary_*.csv`). Fehlende Werte bleiben leer, nie 0.
 - **Provider-Abgleich:** zwei getrennte, optionale Schalter, die direkt nach dem jeweiligen Batch laufen:
@@ -654,6 +665,16 @@ python evaluation/extract_summary.py \
 Das Skript liest die Mappe mit `data_only=True` und kopiert nur die berechneten
 Zellwerte (keine Formeln) inklusive grundlegender Formatierung. Die Ausgabe
 enthält nur das Blatt "Übersicht" mit denselben Spalten A-R wie die Quelle.
+
+Befindet sich keine gecachter Formelwert in der Mappe (openpyxl-geschriebene
+Experimentmappen: kein Excel-Speichern), löst das Skript die INDIRECT-Ketten
+der Spalten J–R selbst gegen die Rxx-Blätter auf (`=INDIRECT("'"&B2&"'!E2")`
+usw.; Ketten mit `"&"` werden wie in Excel als Text verkettet, Einzelwerte
+behalten ihren Typ). Formeln, die sich nicht auflösen lassen (z. B. AVG-Formeln
+ohne Cache oder leere Versuchsblätter), bleiben leer und werden im
+Ergebnis/einiger Ausgabe ausgegeben — nichts wird geraten oder erfunden.
+Im Experiment-Notebook (Zelle 10.1) landet die Summary unter
+`derived/workbook_summary.xlsx`.
 
 ### CLI
 

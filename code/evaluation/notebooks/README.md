@@ -13,13 +13,13 @@ flowchart LR
     V["vorlage_neue_runde.xlsx<br/>(unveraendert)"] -->|Kopie| W["workbook.xlsx je EXPERIMENT_ID"]
     W -->|Phase 1: Tutor, POST /api/tutor/start| W
     W -->|Phase 2: Judge, /api/evaluation/judge (manual-judge-1.1): Spalten G/H| W
-    W -->|Phase 3: Mensch in Spalten E/F| W
+    W -->|Phase 3: Mensch bewertet die Summary (M/N) → Import in Übersicht| W
     W -->|Ergebnis| R["derived/*.csv"]
 ```
 
 | Notebook | Aufgabe | Modi |
 |---|---|---|
-| [`experiment.ipynb`](experiment.ipynb) | **Konsolidiertes Experiment (Teil A):** `EXPERIMENT_ID` steuert Vorlagenkopie, Tutor-Runde (`POST /api/tutor/start`, sequentiell, 429/Transportfehler brechen ab), Judge-Runde (`judge` mit `rubric="manual-judge-1.1"`, Judge-Alias ≠ Tutor-Alias), Human-Hinweis (E/F), Ergebnistabellen (Human und Judge getrennt) und CSV-Export. Optionaler Provider-Abgleich direkt nach dem Tutor-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`) bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_JUDGE`), je separat abschaltbar. Standard `MODE='demo'`: kein Netz, keine Dateien. Live nur mit `MODE='live'`, `EXECUTE_LIVE=True` und `CONFIRM_ISOLATED_TUTOR=True`. Keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (dafür Bibliothek/CLI). |
+| [`experiment.ipynb`](experiment.ipynb) | **Konsolidiertes Experiment (Teil A):** `EXPERIMENT_ID` steuert Vorlagenkopie, Tutor-Runde (`POST /api/tutor/start`, sequentiell, 429/Transportfehler brechen ab), Judge-Runde (`judge` mit `rubric="manual-judge-1.1"`, Judge-Alias ≠ Tutor-Alias), Summary als Fragebogen (M/N) mit Import in die Übersicht (Spiegel E7/F7), Ergebnistabellen (Human und Judge getrennt) und CSV-Export. Optionaler Provider-Abgleich direkt nach dem Tutor-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`) bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_JUDGE`), je separat abschaltbar. Standard `MODE='demo'`: kein Netz, keine Dateien. Live nur mit `MODE='live'`, `EXECUTE_LIVE=True` und `CONFIRM_ISOLATED_TUTOR=True`. Keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (dafür Bibliothek/CLI). |
 | [`auswertung.ipynb`](auswertung.ipynb) | **Historischer** Offline-Artefaktleser (CWD-relativ, eigene Aggregationen). Für belastbare Bedingungs-/Modellmetriken die CLI `report.py` verwenden (Known Issue 13). E6 (2026-12-09, Nutzerentscheidung): bewusst **behalten**; geplant ist der Einbau einer Auswertung der `derived/*.csv` mit seaborn/matplotlib — bis dahin sind seine Tabellen keine aktuellen Bedingungsreports. |
 
 Die Tutor-/Judge-Logik liegt in `evaluation/judge_experiment.py`

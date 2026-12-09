@@ -18,6 +18,7 @@ from app import config
 from app.schemas import ContextOptions
 from evaluation import judge_experiment as ex
 from evaluation import judge
+from evaluation.extract_summary import extract_overview_values
 from evaluation.judge_export import TUTOR_LLM_TITLE
 from evaluation.judge import MANUAL_SCALE_RULE_ID
 
@@ -878,6 +879,103 @@ def test_summary_of_empty_frame_is_empty():
     empty = pd.DataFrame(columns=["blatt", "stufe"])
     summaries = ex.summarize_results(empty)
     assert all(frame.empty for frame in summaries.values())
+
+
+# --------------------------------------------------------------------------
+# Spiegel-Formeln E7/F7 <- Übersicht M/N und Summary-Import (Fragebogen)
+# --------------------------------------------------------------------------
+
+def test_human_mirror_formulas_migrate_literals_and_are_idempotent(runs_root, template):
+    info = init(template, levels=(0,))
+    workbook_path = Path(info["directory"]) / "workbook.xlsx"
+    workbook = openpyxl.load_workbook(workbook_path)
+    workbook["R01"].cell(row=7, column=5, value=3)          # manuelle Bewertung (alt)
+    workbook["R01"].cell(row=7, column=6, value="Regel 2")  # alter Grund
+    workbook.save(workbook_path)
+
+    result = ex.apply_human_mirror_formulas(workbook_path)
+    assert result["ok"] and result["migrated_to_overview"] == 2
+    assert result["formulas_set"] > 0
+    workbook = openpyxl.load_workbook(workbook_path)
+    overview = workbook["Übersicht"]
+    assert workbook["R01"]["E7"].value == "=Übersicht!M2"
+    assert workbook["R01"]["F7"].value == "=Übersicht!N2"
+    assert overview.cell(row=2, column=13).value == 3
+    assert overview.cell(row=2, column=14).value == "Regel 2"
+    # Idempotent: zweiter Lauf ändert nichts
+    second = ex.apply_human_mirror_formulas(workbook_path)
+    assert second["migrated_to_overview"] == 0 and second["konflikte"] == 0
+
+
+def test_human_mirror_conflicts_are_reported_not_overwritten(runs_root, template):
+    info = init(template, levels=(0,))
+    workbook_path = Path(info["directory"]) / "workbook.xlsx"
+    workbook = openpyxl.load_workbook(workbook_path)
+    overview = workbook["Übersicht"]
+    overview.cell(row=2, column=13, value=5)  # Übersicht M2 bereits anders belegt
+    workbook["R01"].cell(row=7, column=5, value=1)
+    workbook.save(workbook_path)
+
+    result = ex.apply_human_mirror_formulas(workbook_path)
+    assert not result["ok"] and result["konflikte"] == 1
+    assert "R01!E7" in result["konfliktzellen"]
+    workbook = openpyxl.load_workbook(workbook_path)
+    assert workbook["Übersicht"].cell(row=2, column=13).value == 5  # nicht überschrieben
+
+
+def test_summary_import_transfers_human_ratings_and_load_results_resolves(runs_root, template):
+    info = init(template, levels=(0,))
+    directory = Path(info["directory"])
+    workbook_path = directory / "workbook.xlsx"
+    fake = FakeTutor()
+    run_round(directory, fake.post, get=fake.get)
+    ex.apply_human_mirror_formulas(workbook_path, make_backup=False)
+    extract_overview_values(
+        workbook_path, directory / "derived" / "workbook_summary.xlsx")
+
+    # Mensch bewertet in der Summary (M/N):
+    summary = openpyxl.load_workbook(directory / "derived" / "workbook_summary.xlsx")
+    summary["Übersicht"].cell(row=2, column=13, value=2)
+    summary["Übersicht"].cell(row=2, column=14, value="Konzept fehlt")
+    summary.save(directory / "derived" / "workbook_summary.xlsx")
+
+    result = ex.import_summary_ratings(directory)
+    assert result["ok"] and result["uebernommen"] == 2
+    workbook = openpyxl.load_workbook(workbook_path)
+    assert workbook["Übersicht"].cell(row=2, column=13).value == 2
+    # E7 bleibt Formel und spiegelt M/N:
+    assert workbook["R01"]["E7"].value == "=Übersicht!M2"
+    df = ex.load_results(directory)
+    assert int(df[df.blatt == "R01"].iloc[0]["human_bewertung"]) == 2
+    assert df[df.blatt == "R01"].iloc[0]["human_grund"] == "Konzept fehlt"
+    # Idempotent: erneuter Import übernimmt nichts Neues
+    second = ex.import_summary_ratings(directory)
+    assert second["uebernommen"] == 0 and second["unveraendert"] == 2
+
+
+def test_summary_import_reports_conflicts_and_missing_summary(runs_root, template):
+    info = init(template, levels=(0,))
+    directory = Path(info["directory"])
+    with pytest.raises(ex.ExperimentError, match="Summary nicht gefunden"):
+        ex.import_summary_ratings(directory)
+    ex.apply_human_mirror_formulas(directory / "workbook.xlsx", make_backup=False)
+    extract_overview_values(
+        directory / "workbook.xlsx", directory / "derived" / "workbook_summary.xlsx")
+    workbook = openpyxl.load_workbook(directory / "workbook.xlsx")
+    workbook["Übersicht"].cell(row=2, column=13, value=5)  # abweichend zur späteren Summary
+    workbook.save(directory / "workbook.xlsx")
+    summary = openpyxl.load_workbook(directory / "derived" / "workbook_summary.xlsx")
+    summary["Übersicht"].cell(row=2, column=13, value=1)
+    summary.save(directory / "derived" / "workbook_summary.xlsx")
+
+    result = ex.import_summary_ratings(directory)
+    assert not result["ok"] and result["konflikte"] == 1
+    assert "Übersicht!M2" in result["konfliktzellen"]
+    # Bewusstes Überschreiben:
+    forced = ex.import_summary_ratings(directory, overwrite=True)
+    assert forced["ok"] and forced["konflikte"] == 0
+    workbook = openpyxl.load_workbook(directory / "workbook.xlsx")
+    assert workbook["Übersicht"].cell(row=2, column=13).value == 1
 
 
 # --------------------------------------------------------------------------
