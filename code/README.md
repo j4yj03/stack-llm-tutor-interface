@@ -107,9 +107,12 @@ Protocol-2-Bedingungen (Bedingungs-/Skriptmatrix, `rubric-1.0`-Judge,
 die interaktive Testbench wurde im Rückbau A.7 entfernt (dokumentierter
 Funktionsverlust der Notebook-UI).
 
-Das Notebook startet als Offline-Demo mit der Vorlage der manuellen Skala;
-Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate. Das ist keine
-Aussage ueber aktuelle Testpasszahlen. Der aktuelle Notebook-/CLI-/Python-
+`experiment.ipynb` startet als Offline-Demo mit der Vorlage der manuellen
+Skala; Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate, danach
+erzeugt Zelle 7.1 die Fragebogen-Summary. Ab Phase 3 (menschliche Bewertung
+der Summary, Ergebnistabellen, Export, Kennzahlen Human ↔ Judge und Plots)
+nutzt das Notebook `auswertung.ipynb` denselben Experimentordner. Das ist
+keine Aussage ueber aktuelle Testpasszahlen. Der aktuelle Notebook-/CLI-/Python-
 Vertrag steht in
 [evaluation/README.md](evaluation/README.md), das Bewertungsraster in
 [evaluation/rubric.md](evaluation/rubric.md). Forschungsdesign:

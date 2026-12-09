@@ -62,9 +62,9 @@ Zweitmodellratings bleiben getrennt. Konzept:
 | `rubric.md` | Bewertungsraster (rubric-1.0) mit Skalenankern |
 | `data/` | Profile und aelterer Fixture-Korpus; optional spaeter `cases_research.jsonl` fuer verifizierte externe Bewertung |
 | `experiments/` | Protocol-2-Piloten `rule_comparison.json`, `start_comparison.json`, `adaptation_comparison.json`; historische Protocol-1-Presets bleiben unveraendert |
-| `notebooks/experiment.ipynb` | **Konsolidiertes manuelles Experiment (Teil A, Revision 5)**: eine `EXPERIMENT_ID` je Lauf, Demo-Standard (kein Netz, keine Dateien), Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate; Human in der Summary (M/N, Spiegel E7/F7), Judge in G/H, getrennte Ergebnistabellen und CSV-Export unter `runs/manual/<ID>/derived/`. Bibliothek: `evaluation/judge_experiment.py`. Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (nur Bibliothek/CLI). |
+| `notebooks/experiment.ipynb` | **Manuelles Experiment (Teil A) bis zur Fragebogen-Summary**: eine `EXPERIMENT_ID` je Lauf, Demo-Standard (kein Netz, keine Dateien), Tutor- und Judge-Batch nur über Buttons nach dem Live-Gate; endet mit Zelle 7.1 (Fragebogen-Summary). Bibliothek: `evaluation/judge_experiment.py`. Phase 3, Ergebnisse, Export und Kennzahlen/Plots liegen im `auswertung.ipynb`. Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (nur Bibliothek/CLI). |
 | `notebooks/README.md` | Beschreibt alle Notebooks und den manuellen Evaluationszyklus |
-| `notebooks/auswertung.ipynb` | Historischer Offline-Artefaktleser; alte Aggregationen nicht als aktuellen Bedingungsreport behandeln |
+| `notebooks/auswertung.ipynb` | **Aktuelle Auswertung (F11)**: Phase 3 (Mensch bewertet die Summary M/N, optionaler Transfer in die Mappe), Ergebnistabellen (`summarize_results`), Export (`results_long.csv`, `summary_*.csv`), Kennzahlen Human ↔ Judge je Judge-Modell, Verteilungen, Plots (matplotlib) und optional `auswertung_*.csv`; offline, output-frei |
 | `imports/` | Rohdaten der späteren STACK-/Moodle-Exporte (git-ignoriert) |
 | `runs/` | Laufartefakte (git-ignoriert) |
 
@@ -380,10 +380,10 @@ keine globale Passzahl aus vorhandenen Zellen ableiten.
 Ausfuehren der Ergebnis-/Exportzellen aber abgeleitete Dateien schreiben.
 Das ist nicht strikt read-only: passende Quellen- und Policyhashes sind
 weiterhin notwendig. CLI-Runs brauchen die im Manifest referenzierten
-Inputs. Der aeltere `auswertung.ipynb`-Pfad arbeitet noch teilweise
-CWD-relativ und mit eigenen Aggregationen; fuer belastbare
-Bedingungs-/Modellmetriken `report.py` verwenden, nicht dessen historische
-Tabellen mit aktuellen Reports gleichsetzen.
+Inputs. Das Auswertungs-Notebook `auswertung.ipynb` (F11) liest über die
+Bibliothek (`load_results`/`summarize_results`); für protocol-2-Bedingungsmetriken
+bleibt `report.py` maßgeblich (die Notebooktabellen sind manuelle-Skala-Auswertung,
+keine Forschungskennzahlen).
 
 ### Taskableitung
 
@@ -499,7 +499,7 @@ Stichprobe (z. B. die 8 Kontrollen) nutzen — siehe
 [../../docs/eval/automatisierung_realplan.md](../../docs/eval/automatisierung_realplan.md)
 und [../../docs/eval/auswertung_erstantworten_AZ.md](../../docs/eval/auswertung_erstantworten_AZ.md).
 
-### Konsolidiertes manuelles Experiment (`experiment.ipynb`, Teil A)
+### Manuelles Experiment (`experiment.ipynb`, Teil A) und Auswertung (`auswertung.ipynb`)
 
 Ein Lauf entspricht einer `EXPERIMENT_ID` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`). Das Notebook
 kopiert `docs/eval/manuell_erstantworten/vorlage_neue_runde.xlsx` nach
@@ -522,16 +522,21 @@ wurden entsprechend angepasst (Stufenzeilen 8-11 bleiben direkte Eingaben).
   Live braucht `CONFIRM_ISOLATED_TUTOR=True` (Tutor mit eigener Datenbank).
 - **Judge-Phase:** die manuelle Skala läuft über `evaluation/judge.py` (Regel `manual-judge-1.1`,
   Route `judge`). Judge-Alias ≠ Tutor-Alias, Mindest-`max_tokens` 3000 (I-15). Der Plan ist read-only.
-- **Summary als Fragebogen (vor der Bewertung):** Nach dem Judge-Batch erzeugt Zelle 7.1 die
-  `derived/workbook_summary.xlsx` (Übersicht-Werte, INDIRECT ohne Cache aufgelöst). Sie wird
-  nur einmal geschrieben; eine bereits vorhandene Summary bleibt erhalten (menschliche
-  Einträge werden nie überschrieben).
-- **Human-Phase:** Der Mensch bewertet **nur die Summary** (Spalten M = Bewertung 0-5,
-  N = Grund, je Blatt-Zeile). Zelle 8.1 übernimmt M/N in die Übersicht der Mappe
-  (Konflikte werden ausgewiesen, nicht still überschrieben); E7/F7 spiegeln sie per Formel.
+- **Summary als Fragebogen (vor der Bewertung):** Nach dem Judge-Batch erzeugt Zelle 7.1 des
+  `experiment.ipynb` die `derived/workbook_summary.xlsx` (Übersicht-Werte, INDIRECT ohne Cache
+  aufgelöst). Eine Summary mit menschlichen Bewertungen wird **nie** überschrieben; eine
+  unbewertete Summary wird neu erzeugt, sobald die Mappe neuer ist (z. B. nach Tutor-/Judge-Batch).
+- **Human-Phase (im `auswertung.ipynb`, F11):** Der Mensch bewertet **nur die Summary**
+  (Spalten M = Bewertung 0-5, N = Grund, je Blatt-Zeile; Anker `manual-judge-1.1`).
+  Der optionale Transfer übernimmt M/N in die Übersicht der Mappe (Konflikte werden
+  ausgewiesen, nicht still überschrieben); E7/F7 spiegeln sie per Formel.
   `load_results` löst die Spiegelformeln ohne Excel-Cache auf. Human und Judge werden nie gepoolt.
-- **Ergebnisse:** `load_results` liest die Mappe frisch; Export nach `derived/`
-  (`results_long.csv`, `summary_*.csv`). Fehlende Werte bleiben leer, nie 0.
+- **Ergebnisse und Export (im `auswertung.ipynb`):** `load_results` liest die Mappe frisch;
+  `summarize_results` liefert Stufe-/Status-/Paartabellen und Heatmap; Export nach `derived/`
+  (`results_long.csv`, `summary_*.csv`). Zusätzlich Kennzahlen Human ↔ Judge je Judge-Modell,
+  Verteilungen, Plots (matplotlib, keine seaborn-Abhängigkeit) und optional
+  `derived/auswertung_*.csv`. Fehlende Werte bleiben leer, nie 0. Je Experiment genau
+  ein Tutor-LLM; mehrere Judges werden getrennt ausgewertet.
 - **Provider-Abgleich:** zwei getrennte, optionale Schalter, die direkt nach dem jeweiligen Batch laufen:
   `TRANSFER_PROVIDER_USAGE_TUTOR` (Quelle `tutor_log.csv`) schreibt die gemessenen Tokens der Anfrage und
   die EUR-Kosten in Spalte D als `650 (€0.000144)` und setzt den Kopf auf „Token Antwort (gemessen)“;
@@ -673,7 +678,7 @@ usw.; Ketten mit `"&"` werden wie in Excel als Text verkettet, Einzelwerte
 behalten ihren Typ). Formeln, die sich nicht auflösen lassen (z. B. AVG-Formeln
 ohne Cache oder leere Versuchsblätter), bleiben leer und werden im
 Ergebnis/einiger Ausgabe ausgegeben — nichts wird geraten oder erfunden.
-Im Experiment-Notebook (Zelle 10.1) landet die Summary unter
+Im Experiment-Notebook (Zelle 7.1) landet die Summary unter
 `derived/workbook_summary.xlsx`.
 
 ### CLI

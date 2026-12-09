@@ -1,11 +1,15 @@
 # Ordner `code/evaluation/notebooks/`
 
 Stand: 2026-12-09. Committed Notebooks sind output- und execution-count-frei;
-`experiment.ipynb` startet offline in `MODE='demo'` (kein Netz, keine Dateien).
+`experiment.ipynb` und `auswertung.ipynb` starten offline (kein Netz; Dateien
+nur in `live`/`analyze` bzw. mit ausdrücklichen Schaltern).
 
 ## Manuelle Skala (Arbeitsbuch)
 
-**Einstieg: `experiment.ipynb`** (Teil A, konsolidiert). Eine `EXPERIMENT_ID` = ein Experimentordner
+**Ablauf über zwei Notebooks:** `experiment.ipynb` (Tutor, Judge, Provider-Abgleich,
+Fragebogen-Summary) → menschliche Bewertung in der Summary → `auswertung.ipynb`
+(Transfer der Bewertungen, Ergebnisse, Export, Kennzahlen Human ↔ Judge, Plots).
+Eine `EXPERIMENT_ID` = ein Experimentordner
 `runs/manual/<ID>/` mit Kopie der Vorlage `vorlage_neue_runde.xlsx`; die Vorlage wird nie beschrieben.
 
 ```mermaid
@@ -13,8 +17,10 @@ flowchart LR
     V["vorlage_neue_runde.xlsx<br/>(unveraendert)"] -->|Kopie| W["workbook.xlsx je EXPERIMENT_ID"]
     W -->|Phase 1: Tutor, POST /api/tutor/start| W
     W -->|Phase 2: Judge, /api/evaluation/judge (manual-judge-1.1): Spalten G/H| W
-    W -->|Phase 3: Mensch bewertet die Summary (M/N) → Import in Übersicht| W
-    W -->|Ergebnis| R["derived/*.csv"]
+    W -->|experiment.ipynb Zelle 7.1| S["workbook_summary.xlsx<br/>(Fragebogen)"]
+    S -->|auswertung.ipynb: Mensch bewertet M/N| S
+    S -->|Transfer: M/N in Übersicht (Spiegel E7/F7)| W
+    W -->|auswertung.ipynb: Ergebnisse, Export, Kennzahlen, Plots| R["derived/*.csv"]
 ```
 
 | Notebook | Aufgabe | Modi |
@@ -76,8 +82,9 @@ Funktionen bleiben über die Bibliothek (`runner.py`, `checks.py`, `report.py`,
   (pandas, ipywidgets, openpyxl); Start aus `code/`:
   `python -m jupyterlab evaluation/notebooks/experiment.ipynb`.
 - Offline-Tests: `tests/test_judge_experiment.py` (Bibliothek der manuellen
-  Runde), `tests/test_experiment_notebook.py` (Notebook-Zellen mit gemocktem
-  Transport), `tests/test_judge_manual_scale.py` und `tests/test_judge_export.py`.
+  Runde), `tests/test_experiment_notebook.py` und `tests/test_auswertung_notebook.py`
+  (Notebook-Zellen mit gemocktem Transport), `tests/test_judge_manual_scale.py`
+  und `tests/test_judge_export.py`.
 - Live-Aufrufe speichern serverseitig Chats bzw. verbrauchen Provider-Budget
   (SAIA ~100 Anfragen/h); für Bulk-Läufe die CLI-Alternative
   (`python -m evaluation judge … --execute-live`) nutzen.

@@ -25,10 +25,15 @@ python -m jupyterlab evaluation/notebooks/experiment.ipynb
 - Standard `MODE='demo'`: Run All ohne Netz, ohne LLM, ohne Dateien.
 - Live nur mit `MODE='live'`, `EXECUTE_LIVE=True` **und**
   `CONFIRM_ISOLATED_TUTOR=True` (isolierte Tutor-Datenbank, Befund I-17).
-- Phasen: Tutor-Batch (`POST /api/tutor/start`), optional Provider-Abgleich
-  (`TRANSFER_PROVIDER_USAGE_TUTOR`/`TRANSFER_PROVIDER_USAGE_JUDGE`), Judge-Batch
-  (`POST /api/evaluation/judge` mit `rubric="manual-judge-1.1"`, Judge-Alias ≠ Tutor-Alias), Mensch in
-  Spalten E/F, Ergebnistabelle (Human und Judge getrennt).
+- Phasen in `experiment.ipynb`: Tutor-Batch (`POST /api/tutor/start`), optional
+  Provider-Abgleich (`TRANSFER_PROVIDER_USAGE_TUTOR`/`TRANSFER_PROVIDER_USAGE_JUDGE`),
+  Judge-Batch (`POST /api/evaluation/judge` mit `rubric="manual-judge-1.1"`,
+  Judge-Alias ≠ Tutor-Alias) und Zelle 7.1: die Fragebogen-Summary
+  (`derived/workbook_summary.xlsx`).
+- Menschliche Bewertung in `auswertung.ipynb`: der Mensch bewertet **nur die
+  Summary** (Spalten M = Bewertung 0-5, N = Grund); der optionale Transfer
+  (`TRANSFER_SUMMARY_RATINGS=True`) übernimmt M/N in die Mappe (Spiegel E7/F7).
+  Danach Ergebnistabelle (Human und Judge getrennt), Kennzahlen und Plots.
 - Logs und vollständige API-Antworten liegen im Experimentordner
   (`tutor_log.csv`, `tutor_responses.jsonl`, `judge_log.csv`).
 - Bewertungsraster der manuellen Skala: `manual-judge-1.1`; Anker in

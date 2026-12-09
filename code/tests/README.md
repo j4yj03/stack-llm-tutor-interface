@@ -64,7 +64,8 @@ sie verbrauchen echte LLM-Aufrufe.
 | `test_evaluation_judge.py` | Eigener Live-Gate, expliziter verschiedener Alias, authentifizierter Config-/Judgevertrag, Targethashes, getrennte Journale, keine Humanratingkontamination; optionaler separater Evaluation-Endpoint (`EVALUATION_LLM_BASE_URL`/`EVALUATION_LLM_API_KEY`, Fallback auf Tutorwerte) und eigener Judge-API-Modus (`EVALUATION_LLM_API_MODE`, leer = Tutormodus; Snapshot mit `judge_api_mode`) |
 | `test_server_config.py` | Geschuetzter Config-GET als eigenes Lese-Gate (Demo/Analyze dispatchen nicht), Public-Snapshot ohne Credential-Echo, Transport-Header ohne Token-Log, Fehler ohne Upstream-Text |
 | `test_prompt_preview.py` | Lokale Vorschau mit echtem Doppelguard (Loesungsschritte nur Stufe >= 3, Endloesung nur Stufe 4) und Abwesenheit bei unbekannten Start-/Folgefaellen |
-| `test_experiment_notebook.py` | `experiment.ipynb`: committet output-frei und Demo-Standard, Demo ohne Netz/Dateien, Live-Gates, gemockter Tutor-/Judge-Roundtrip inkl. Provider-Schalter, Analyse ohne Netz |
+| `test_experiment_notebook.py` | `experiment.ipynb`: committet am Repository-Stand output-frei und Demo-Standard (E-A3, `git show HEAD:`), Demo ohne Netz/Dateien, Live-Gates, gemockter Tutor-/Judge-Roundtrip inkl. Provider-Schalter; endet mit der Fragebogen-Summary |
+| `test_auswertung_notebook.py` | `auswertung.ipynb` (F11): committet output-frei, fehlendes Experiment bricht klar ab, vollständiger Offline-Durchlauf mit synthetischem Experiment (Summary-Transfer M/N, Ergebnistabellen, Export `results_long.csv`/`summary_*.csv`/`auswertung_*.csv`, Plots mit `SAVE_PLOTS`), Transfer standardmäßig aus |
 | `scripts/` | eigenständige Diagnose-Skripte, kein Bestandteil der Testausführung (siehe `scripts/README.md`) |
 
 ## Konventionen

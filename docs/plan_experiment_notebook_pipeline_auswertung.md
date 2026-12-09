@@ -1,17 +1,20 @@
 # Plan: Konsolidiertes Experiment-Notebook, automatisierte Tutor-vs-Judge-Pipeline, Auswertung
 
-Stand: 2026-12-09 (Revision 5: Teil A fertiggestellt nach erfolgreichem Smoke-Test, Status in A.9; Revision 4: Befundregister 1.5, I-01…I-27; HDF5-Store ab der Pipeline, F6). Adressat: ein umsetzender Agent ohne Vorwissen. Dieses
+Stand: 2026-12-09 (Revision 6: Rückbau A.7 Stufe 1+2 ausgeführt, Judge-Konsolidierung umgesetzt,
+Summary-Fragebogen-Flow aktiv, Auswertungs-Notebook gebaut — Details in 0a; Revision 5: Teil A fertiggestellt nach erfolgreichem Smoke-Test, Status in A.9; Revision 4: Befundregister 1.5, I-01…I-27; HDF5-Store ab der Pipeline, F6). Adressat: ein umsetzender Agent ohne Vorwissen. Dieses
 Dokument ist ein Arbeitsauftrag, keine Beschreibung des Ist-Zustands. Vor jeder
 Umsetzung `AGENTS.md` lesen — die dortigen Leitplanken gelten unverändert
 (Abschnitt 2 fasst die hier relevanten zusammen).
 
 Reihenfolge (verbindlich, jeweils lauffähig und getestet, bevor der nächste Teil beginnt):
 
-1. ~~**Teil A** — Ein konsolidiertes Notebook `experiment.ipynb` ersetzt den Workflow `manuelle_runde` → `llm_bewertung`, gesteuert durch eine globale Variable `EXPERIMENT_ID` und immer dieselbe, vorab **standardisierte** Vorlage `vorlage_neue_runde.xlsx`. Enthält `TUTOR_EXTRA_RULES` (B0).~~ **Fertiggestellt** (Smoke-Test erfolgreich, 2026-12-09). **Offen:** Rückbau A.7 (erst nach Freigabe), CLI A8, Reste A5/A9 (siehe A.9).
+1. ~~**Teil A** — Ein konsolidiertes Notebook `experiment.ipynb` ersetzt den Workflow `manuelle_runde` → `llm_bewertung`, gesteuert durch eine globale Variable `EXPERIMENT_ID` und immer dieselbe, vorab **standardisierte** Vorlage `vorlage_neue_runde.xlsx`. Enthält `TUTOR_EXTRA_RULES` (B0).~~ **Fertiggestellt** (Smoke-Test erfolgreich, 2026-12-09). Rückbau A.7 Stufe 1+2 **ausgeführt** (Freigabe E-A1), Judge-Konsolidierung **umgesetzt** (F9), Summary-Fragebogen **aktiv** (F10). **Offen:** CLI `--experiment-id`-Unterstützung (A8/E-A5), Reste A5/E-A8.
 2. **Teil B** — Vollautomatische Pipeline: Tutor-LLMs/-Prompt-Varianten gegen mehrere Judge-LLMs.
    Enthält `TUTOR_EXTRA_RULES` als App-Erweiterung (B0) und den **HDF5-Store** als Datenbank der Pipeline (B.2a, F6). **Hauptstufe ist Stufe 0**; die Stufenregeln aller Stufen
    sind eingeplant, evaluiert wird zunächst nur Stufe 0.
 3. **Teil C** — Auswertung der vergebenen Noten mit dem Ziel, den Tutor-Prompt zu verbessern.
+   Der manuelle Pfad hat inzwischen das Auswertungs-Notebook `auswertung.ipynb` (F11); die
+   Pipeline-Auswertung liest ab B den Store.
 4. **Teil D** — Optimierer-Route (automatischer Variantenvorschlag); eigenes Schlusskapitel.
 
 ## Festlegungen (Entscheidungen des Auftraggebers, F1–F6)
@@ -23,9 +26,70 @@ Reihenfolge (verbindlich, jeweils lauffähig und getestet, bevor der nächste Te
 | F3 | `TUTOR_EXTRA_RULES` wird gebaut. | B.4.3; **in Teil A umgesetzt** (AP A-B0, Revision 5) |
 | F7 | Weniger individuelle Python-Skripte; Priorität ist die Konsolidierung der Notebooks. Vorlagenbezogene Tests entfallen (die Vorlage wird in Teil B voraussichtlich abgelöst). Teil B bleibt in dieser Umsetzung ausgeklammert. | Revision 5, A.3, A.5 |
 | F8 | Rückbau (A.7) erst **nach dem manuellen Smoke-Test** des Nutzers und nicht Teil des Umsetzungsauftrags. | A.7, Revision 5 |
+| F9 | **Judge-Konsolidierung** (2026-12-09): alle Judge-Skripte/Funktionen werden auf die `manual_judge`-Implementierungen zusammengeführt; **ein** Modul `evaluation/judge.py` (rubric-1.0 + manuelle Skala), **eine** Route `POST /api/evaluation/judge` mit Feld `rubric`, **ein** Prompt-Builder (`build_judge_messages`) in `app/prompt_builder.py`; Request-/Antwortmodelle in `app/schemas.py`. Umbenennungen: `manual_experiment`→`judge_experiment`, `manual_export`→`judge_export`, CLI `manual-judge`→`judge`, `manual-export`→`judge-export`. Rubrik-ID-Strings, `manual_judge_rule_id`-Schlüssel, `manual_judgement`-Antwortkennung und Log-/Artefaktnamen bleiben Identität. | 0a, A.10 |
+| F10 | **Summary als Fragebogen** (2026-12-09): Die Summary (`derived/workbook_summary.xlsx`, aus der Übersicht, INDIRECT ohne Excel-Cache aufgelöst) wird **vor** der menschlichen Bewertung erzeugt; der Mensch bewertet **nur** die Summary (Spalten M/N). Die Zellen E7/F7 der Rxx-Blätter spiegeln Übersicht M/N per Formel (`=Übersicht!M<n>`); `import_summary_ratings` übernimmt M/N aus der Summary in die Mappe (Konflikte explizit, kein stilles Überschreiben). Alle weiteren Ergebnisse leiten sich daraus ab. Vorlage und bestehende Mappen wurden umgestellt. | 0a, A.10 |
+| F11 | **Auswertungs-Notebook** (2026-12-09): `auswertung.ipynb` (existierendes Notebook, nicht `pipeline_auswertung.ipynb`) übernimmt ab Phase 3 alle Schritte (menschliche Bewertung der Summary + Import, Ergebnisse, Export) plus Kennzahlen (Human ↔ Judge je Judge-Modell), Verteilungen, Plots (nur matplotlib, keine seaborn-Abhängigkeit) und optionalen Export `derived/auswertung_*.csv`. `experiment.ipynb` endet mit der Fragebogen-Summary (Zelle 7.1). Je Experiment genau ein Tutor-LLM. | 0a, A.10 |
 | F4 | Die Optimierer-Route ist ein **eigenes Kapitel am Ende** (Teil D). | Teil D |
 | F5 | **Stufe 0 ist die Hauptstufe.** Stufenregeln/Varianten/Schemas gelten generisch für alle Stufen, evaluiert wird zunächst ausschließlich Stufe 0. | `levels.evaluated=[0]` in Notebook/Pipeline/Auswertung, B.1, B.4, B.8, C.3 |
 | F6 | **Ab der automatisierten Pipeline ersetzt eine HDF5-Datei (`.h5`) Excel als Datenbank.** Teil A bleibt bei Excel; Pipeline, Auswertung und Optimierer nutzen nur den Store; Excel bleibt Ein-/Ausgabeformat für Menschen (blinder Bewertungsbogen, Import älterer Mappen). | B.2a (Schema, Regeln), B.9 (AP B-S1…B-S4), Teil C/D lesen aus dem Store |
+
+---
+
+## 0a. Umsetzungsstand und Namenskonvention nach Rückbau und Konsolidierung (2026-12-09)
+
+Nach Abschluss von Teil A wurden auf ausdrückliche Nutzeranweisung drei Arbeitsschritte
+ausgeführt (alle committet auf `main`, Tag `pre-notebook-consolidation` als Vorher-Stand):
+
+1. **Rückbau A.7 (F1/F8):** Stufe 1 (interaktive Notebooks `testbench.ipynb`, `manuelle_runde.ipynb`,
+   `llm_bewertung.ipynb`, `test_manual_roundtrip_notebook.py`; Commit `69e079a`) und Stufe 2
+   (`evaluation/notebook.py` entfernt; `fetch_server_configuration`/`load_expected_configuration`
+   → `evaluation/server_config.py`, `preview_messages`/`read_jsonl` → `evaluation/prompt_preview.py`;
+   `test_tutor_rules.py` auf Bibliotheksplanung portiert; Commit `658151d`). Test-Mapping in den
+   Commit-Nachrichten. Vorher wurde das committete `experiment.ipynb` auf Demo-Stand gesetzt
+   (N-06/N-07, Commit `c85abaa`); der Commit-Test prüft seit `e2003cf` den committeten Stand
+   (`git show HEAD:`), nicht mehr die Arbeitskopie (E-A3 umgesetzt).
+2. **Judge-Konsolidierung (F9, Commit `0ef0f8f`):** siehe Tabelle unten. Eine Route, ein
+   Prompt-Builder, zusammengeführte Module; Migrationshinweis in `AGENTS.md`/`code/app/README.md`.
+3. **Summary-Fragebogen und Auswertungs-Notebook (F10/F11, Commits `e2003cf` + Folgecommit):**
+   `extract_summary` löst die INDIRECT-Ketten der Übersicht selbst auf (keine leere Summary mehr
+   bei openpyxl-geschriebenen Mappen; unauf lösbare Formeln wie AVG ohne Cache und leere
+   Versuchsblätter bleiben leer und werden ausgewiesen). Die Summary wird vor der menschlichen
+   Bewertung erzeugt (Schutzlogik: bewertete Summary wird nie überschrieben; unbewertete Summary
+   wird bei neuerer Mappe neu erzeugt). `experiment.ipynb` endet mit Zelle 7.1; Phase 3
+   (menschliche Bewertung der Summary + Import), Ergebnisse, Export, Kennzahlen (Human ↔ Judge je
+   Judge-Modell), Verteilungen, Plots und optionaler Auswertungs-Export liegen in
+   `auswertung.ipynb` (Tests: `tests/test_auswertung_notebook.py`).
+
+**Namenskonvention ab 2026-12-09 (F9):** Die Abschnitte A (fertiggestellt) und das Befundregister
+(1.5, A.9.3) beschreiben den damaligen Stand und behalten ihre Namen. Für die Umsetzung von
+Teil B–D gelten die neuen Namen:
+
+| Alt | Neu |
+|---|---|
+| `evaluation/manual_judge.py` | in `evaluation/judge.py` aufgegangen (rubric-1.0-Läufe bleiben parallel: `prepare_judge_run`/`execute_judge_run`/`summarize_judgements`) |
+| `evaluation/manual_experiment.py` | `evaluation/judge_experiment.py` |
+| `evaluation/manual_export.py` | `evaluation/judge_export.py` (`build_judge_workbook`, `DEFAULT_JUDGE_TEMPLATE`) |
+| `evaluation/notebook.py` (`prepare_run`, `write_demo_results`, `verify_notebook_inputs`) | entfernt (A.7 Stufe 2); Config-Lesen → `evaluation/server_config.py`, Vorschau/`read_jsonl` → `evaluation/prompt_preview.py`; Planung über `cases_from_tasks` + `create_run` |
+| `run_manual_judge`, `read_manual_targets`, `build_manual_judge_payload` | `run_judge`, `read_judge_targets`, `build_judge_payload` |
+| `ManualJudgeError`, `MANUAL_JUDGE_RULE_ID` | `JudgeError`, `MANUAL_SCALE_RULE_ID` (Wert bleibt `"manual-judge-1.1"`) |
+| `MANUAL_JUDGE_OUTPUT_SCHEMA` | `MANUAL_SCALE_OUTPUT_SCHEMA` |
+| CLI `manual-judge`, `manual-export` | CLI `judge`, `judge-export` |
+| Route `POST /api/evaluation/manual-judge` | Route `POST /api/evaluation/judge` mit Pflichtfeld `rubric` (`"judge-rubric-1.0-v2"` oder `"manual-judge-1.1"`); alte Route 404 |
+| `build_judge_messages` in `app/evaluation_api.py` (zwei Builder) | EIN Builder in `app/prompt_builder.py`; Request-/Antwortmodelle in `app/schemas.py` |
+| `testbench.ipynb`, `manuelle_runde.ipynb`, `llm_bewertung.ipynb` | entfernt (A.7 Stufe 1); Nachfolger: `experiment.ipynb` (bis Summary) + `auswertung.ipynb` (Phase 3, Ergebnisse, Export, Auswertung) |
+| `tests/test_manual_roundtrip_notebook.py`, `tests/test_evaluation_notebook.py`, `tests/test_manual_experiment.py`, `tests/test_evaluation_manual_judge.py`, `tests/test_evaluation_manual_export.py` | entfernt/portiert; jetzt `tests/test_experiment_notebook.py`, `tests/test_auswertung_notebook.py`, `tests/test_judge_experiment.py`, `tests/test_judge_manual_scale.py`, `tests/test_judge_export.py` |
+
+Bewusst **unverändert** (Identität, Komparabilität historischer Logs): Rubrik-ID-Strings
+(`manual-judge-1.1`, `judge-rubric-1.0-v2`), der Konfigurationsschlüssel
+`manual_judge_rule_id`, die Antwortkennung `manual_judgement`, `execution_source`
+(`live_manual_judge_api`), das Manifest-Schema `manual-experiment-1` und Log-/Artefaktnamen
+(`judge_log.csv`, `*.manual_judge_log.jsonl`).
+
+**Stil-Entscheidung des Nutzers zur Auswertung:** die Kennzahlen/Plots nutzen
+**matplotlib**; `seaborn` ist bewusst **keine** Abhängigkeit (nicht in
+`requirements-evaluation.txt`), wurde aber als mögliches späteres Add-on erwähnt. Das
+ursprüngliche Wunschmodul `pipeline_auswertung.ipynb` wird nicht gebaut — das existierende
+`auswertung.ipynb` ist die Auswertung (Entscheidung E6 geändert, siehe 4.2).
 
 ---
 
@@ -440,7 +504,8 @@ nie als 0.
 | **A8** (offen) | CLI `manual-round`; `--experiment-id`-Unterstützung für `manual-judge`. | `evaluation/__main__.py` | CLI-Tests (argparse, Exit-Codes, `--execute-live` nötig). |
 | **A9** (teilweise) | Tests/Doku: neue Testdatei(en), alte Notebook-Tests anpassen, Doku-Sync (A.7). Dazu die Doku-Befunde: Spaltenbuchstaben E/F, G/H in `evaluation/README.md` (Z. 67, 521, 540, 555, 558) und `evaluation/notebooks/README.md` (Mermaid, Z. 13–14) (I-20); `AGENTS.md`-Synchronisationsdatum (I-21); Hinweis zur Flag-Inkonsistenz der Realrunde in `docs/eval/auswertung_llm_bewertung_realrunde.md` (I-12); Vorlagen-Erzeugungsweg in `docs/eval/manuell_erstantworten/readme.txt` bzw. `code/evaluation/README.md` (I-11). | `tests/test_manual_workbook.py`, `tests/test_manual_experiment.py`, `tests/test_manual_round.py`, `tests/test_manual_results.py`, `tests/test_server_config.py`, `tests/test_experiment_notebook.py` | Alle offline Tests grün (Befehl unten). |
 
-Befehl (aus `code/`): `python -m pytest tests/test_manual_workbook.py tests/test_manual_experiment.py tests/test_manual_round.py tests/test_manual_results.py tests/test_server_config.py tests/test_experiment_notebook.py tests/test_evaluation_manual_judge.py tests/test_evaluation_manual_export.py -m "not integration" -v`
+Befehl (aus `code/`): ~~`python -m pytest tests/test_manual_workbook.py tests/test_manual_experiment.py tests/test_manual_round.py tests/test_manual_results.py tests/test_server_config.py tests/test_experiment_notebook.py tests/test_evaluation_manual_judge.py tests/test_evaluation_manual_export.py -m "not integration" -v`~~
+Historisch (Teil A, Revision 5). Jetzt: `python -m pytest tests/test_judge_experiment.py tests/test_judge_manual_scale.py tests/test_judge_export.py tests/test_extract_summary.py tests/test_server_config.py tests/test_prompt_preview.py tests/test_experiment_notebook.py tests/test_auswertung_notebook.py -m "not integration" -v`
 
 ## A.6 Notebook-Tests (neu, offline)
 
@@ -482,7 +547,7 @@ dass die Tests wirklich laufen (Skips sind kein Nachweis).
 | Element | Abhängigkeit, die zuerst aufgelöst wird | Danach |
 |---|---|---|
 | `evaluation/notebook.py` (`prepare_run`, `write_demo_results`, `verify_notebook_inputs`, `preview_messages`, `read_jsonl`, `fetch_server_configuration`, `load_expected_configuration`) | (a) `fetch_server_configuration`/`load_expected_configuration` → `server_config.py` (A3, bereits erledigt); (b) `preview_messages`/`read_jsonl` → `prompt_preview.py` (A3); (c) **`tests/test_tutor_rules.py` (Z. 18, 264, 271, 275, 317) nutzt `prepare_run`/`read_jsonl`** → auf `runner`/`corpus`-Plan oder Test-Hilfsfunktion in `conftest.py` umstellen; (d) Runner-/Judge-/Report-Roundtrips, die heute nur über `prepare_run` getestet sind (`test_mocked_live_notebook_supports_ratings_and_paired_analysis`, `test_mocked_judge_full_roundtrip_*`, `test_judge_requires_explicit_different_alias`, `test_analyze_summarizes_saved_judge_*`, Snapshot-/Hash-Tests `test_task_preparation_*`, `test_changed_*`) auf Bibliotheksebene (`runner.py`/`judge.py`/`report.py` mit CLI-`plan`) **neu aufsetzen** | `notebook.py` und der Rest von `tests/test_evaluation_notebook.py` entfernen. **Risiko:** diese Tests sind die einzige integrierte Absicherung von Live-Gate, Journal, Judge-Isolation und gepaartem Report — Abdeckung nicht verlieren (Mapping). |
-| `evaluation/notebooks/auswertung.ipynb` (historisch, Known Issue 13) | `pipeline_auswertung.ipynb` (C6) deckt Artefaktlesung ab; Entscheidung E6 | entfernen; Known Issue 13 in `AGENTS.md` schließen |
+| `evaluation/notebooks/auswertung.ipynb` (historisch, Known Issue 13) | ~~entfernen~~ **Nutzerentscheidung 2026-12-09: behalten und ausgebaut** — es ist jetzt das aktuelle Auswertungs-Notebook (F11); Known Issue 13 geschlossen | — |
 | Env-Overrides `TUTOR_EVALUATION_RUNS`, `TUTOR_BASE_URL` | werden vom neuen Notebook weiter genutzt | **bleiben** |
 
 ### A.7.4 Stufe 3 — nur nach gesonderter Entscheidung (nicht Teil der Abnahme)
@@ -545,8 +610,8 @@ protocol-2-CLI-Subcommands, `docs/evaluation_protocol.md` (`eval-protocol-2`) un
 | A5 | teilweise | Umgesetzt: `judge_model`, Offline-Plan ohne Schreibzugriff, `generator_rule_settings` aus der beobachteten Konfiguration, ein Backup je Sitzung, Mindest-`max_tokens` (I-15), Drift-Blockade. Offen: `reference_policy`, `observed_context_from_responses` (E-A8). |
 | A6 | erledigt | In `manual_experiment.py` statt `manual_results.py`: `load_results`, `summarize_results`, `export_results`. |
 | A7 | erledigt | `experiment.ipynb`: Demo-Lauf offline ohne Fehler und ohne Dateien (auch mit `FutureWarning` als Fehler). Live-Smoke erfolgreich. |
-| A8 | offen | CLI `manual-round` und `--experiment-id` für `manual-judge` nicht umgesetzt (E-A5). |
-| A9 | teilweise | Doku-Sync: Spalten E/F und G/H (I-20), `AGENTS.md`-Datum (I-21), Notebook-README, `evaluation/README.md`. Offen: I-12-Hinweis in der Realrunden-Auswertung, I-11-Erzeugungsweg, Mapping-Tabelle für den Rückbau. |
+| A8 | offen (umbenannt) | Die CLI existiert als `judge` (F9); die geplante `--experiment-id`-Unterstützung ist nicht umgesetzt (E-A5). |
+| A9 | erledigt | Doku-Sync (I-20, I-21, I-11) abgeschlossen; Rückbau-Mapping in den Commit-Nachrichten `69e079a`/`658151d`. Offen bleibt nur der I-12-Hinweis in der Realrunden-Auswertung. |
 
 ### A.9.3 Befundstatus I-01 … I-27
 
@@ -562,7 +627,7 @@ protocol-2-CLI-Subcommands, `docs/evaluation_protocol.md` (`eval-protocol-2`) un
 | I-08 | geschlossen | Offline-Plan liest nur. `configured_model_names()` ist aus dem Judge-Pfad entfernt. |
 | I-09 | geschlossen | 429 und Transportfehler brechen ab, drei Fehler in Folge ebenfalls. |
 | I-10 | geschlossen mit Entscheidung | Schätzung und Messung sind in den Logs getrennt. Spalte D wird nach dem Provider-Abgleich mit gemessenen Werten überschrieben (Nutzerentscheidung). Die Schätzung bleibt in `tutor_responses.jsonl`. |
-| I-11 | offen | Vorlage nicht versioniert. Das Manifest speichert den Hash. Doku des Erzeugungswegs fehlt (A9). |
+| I-11 | geschlossen | Das Manifest speichert den Hash; der Erzeugungsweg (`cases-from-export` → `judge-export`) ist in `code/evaluation/README.md` dokumentiert. |
 | I-12 | offen | Hinweis in `auswertung_llm_bewertung_realrunde.md` steht aus (A9). |
 | I-13 | offen | Konflikt Rubrik und Diagnosemodus. Gehört zu Teil B (B.4.2) und zur Entscheidung E11. |
 | I-14 | geschlossen | `generator_rule_settings` aus der beobachteten Konfiguration. |
@@ -570,7 +635,7 @@ protocol-2-CLI-Subcommands, `docs/evaluation_protocol.md` (`eval-protocol-2`) un
 | I-16 | offen | Orthografie der Stufentexte. Baseline-Hash unverändert. Eigene Variante später. |
 | I-17 | teilweise | `CONFIRM_ISOLATED_TUTOR` ist ein Gate. Die Isolation der Datenbank ist nicht prüfbar. |
 | I-18 | geschlossen | Logs im Experimentordner. `model_requested` ist bei Serverstandard leer statt `null` (kleine Abweichung, unschädlich). |
-| I-19 | offen | Der Test auf die reale Mappe liegt im Legacy-Testmodul und entfällt mit dem Rückbau. |
+| I-19 | geschlossen | Der Test auf die reale Mappe wurde mit Rückbau A.7 Stufe 1 entfernt (Mapping im Commit); read-only-Verhalten bleibt über Temp-Workbook-Tests geprüft. |
 | I-20 | geschlossen | Spaltenbuchstaben E/F (Human), G/H (Judge) in allen Doku-Stellen. |
 | I-21 | geschlossen | `AGENTS.md`-Stand auf 2026-12-09. |
 | I-22 | teilweise | Der Lesepfad setzt das Blatt `Hilfestufen` nicht voraus. `write_policy_sheet()` ist nicht umgesetzt. |
@@ -608,16 +673,16 @@ protocol-2-CLI-Subcommands, `docs/evaluation_protocol.md` (`eval-protocol-2`) un
 
 **N-13 Mehrdeutige Diagnose beim ersten Abgleich.** `nicht_zugeordnet` sagte nicht, warum. Seit der Korrektur zeigt `offen` die nächste Abweichung. Ein großer Wert bedeutet: Der Provider hat die Anfrage noch nicht geliefert.
 
-### A.9.5 Offene Entscheidungen
+### A.9.5 Offene Entscheidungen (Stand 2026-12-09, nach Rückbau/Konsolidierung aktualisiert)
 
-- **E-A1 Rückbau Stufe 1 (A.7.2) freigeben?** Empfehlung: ja, nach Abschluss des Mappings (A.7.1 Nr. 3). Betrifft `manuelle_runde.ipynb`, `llm_bewertung.ipynb` und `test_manual_roundtrip_notebook.py`. Mapping-Tabelle im Commit.
-- **E-A2 Live-Einstellungen aus der versionierten Notebook-Datei lösen (N-06).** Vorschlag: Live-Einstellungen in eine lokale, nicht versionierte Datei auslagern, die das Notebook beim Start liest. Die versionierte Datei bleibt im Demo-Standard.
-- **E-A3 Commit-Test auf den Repository-Stand umstellen (N-07).** Vorschlag: den Test gegen `git show HEAD:` bzw. gegen eine Repository-Kopie prüfen.
-- **E-A4 Wartefenster messen.** Standard 600 s gilt vorläufig. Die Werte aus `abfragen` und `wartezeit_s` über ein bis zwei weitere Läufe sammeln, dann festlegen.
-- **E-A5 Offene DoD-Punkte.** Test für Stufen 1–4 über dieselbe Auswahl ergänzen. Entscheiden, ob die CLI `manual-round` (A8) umgesetzt oder gestrichen wird.
-- **E-A6 Judge-Provider-Abgleich.** Erst aktivieren, wenn der Judge über einen anderen Provider läuft, dessen Logs die Management-API liefert. Bis dahin Schalter aus.
-- **E-A7 Commit-Strategie.** Ein Commit für die Experiment-Umstellung und einer für die Legacy-Anpassungen, oder ein Gesamt-Commit.
-- **E-A8 Rest von A5.** `reference_policy` und `observed_context_from_responses` umsetzen oder für Teil B aufheben.
+- **E-A1 Rückbau Stufe 1 (A.7.2) freigeben?** ~~Empfehlung: ja, nach Abschluss des Mappings.~~ **Erledigt:** Freigabe erteilt, Stufe 1 (Commit `69e079a`) und Stufe 2 (Commit `658151d`) ausgeführt; Mapping in den Commit-Nachrichten.
+- **E-A2 Live-Einstellungen aus der versionierten Notebook-Datei lösen (N-06).** Vorschlag: Live-Einstellungen in eine lokale, nicht versionierte Datei auslagern, die das Notebook beim Start liest. Die versionierte Datei bleibt im Demo-Standard. **Weiter offen** (betrifft `experiment.ipynb`/`auswertung.ipynb`); der Nutzer arbeitet in der Arbeitskopie — der Commit-Test prüft inzwischen den Repository-Stand (E-A3), die Reibung ist damit entschärft, aber nicht gelöst.
+- **E-A3 Commit-Test auf den Repository-Stand umstellen (N-07).** **Erledigt** (`e2003cf`): der Test liest `git show HEAD:code/evaluation/notebooks/experiment.ipynb` (Fallback: Arbeitsdatei ohne git).
+- **E-A4 Wartefenster messen.** Standard 600 s gilt vorläufig. Die Werte aus `abfragen` und `wartezeit_s` über ein bis zwei weitere Läufe sammeln, dann festlegen. **Weiter offen.**
+- **E-A5 Offene DoD-Punkte.** Test für Stufen 1–4 über dieselbe Auswahl ergänzen. Die CLI `judge` (umbenannt aus `manual-judge`) existiert; die geplante `--experiment-id`-Unterstützung (A8) ist **weiter offen** (Entscheidung: umsetzen oder streichen).
+- **E-A6 Judge-Provider-Abgleich.** Erst aktivieren, wenn der Judge über einen anderen Provider läuft, dessen Logs die Management-API liefert. Bis dahin Schalter aus. **Weiter offen.**
+- **E-A7 Commit-Strategie.** ~~Offen.~~ **Entschieden in der Praxis:** einzelne Commits je Arbeitsschritt (Rückbaustufen, Konsolidierung, Summary-Flow, Auswertungs-Notebook, Doku).
+- **E-A8 Rest von A5.** `reference_policy` und `observed_context_from_responses` umsetzen oder für Teil B aufheben. **Weiter offen** (Funktionen jetzt in `evaluation/judge.py`, Manual-Skala-Flow).
 
 ---
 
@@ -752,7 +817,7 @@ Zeilen werden nur **angehängt** (append-only); „aktueller Stand“ ist die le
 Teil A wird so geschnitten (A3/A5), dass Tutor- und Judge-Lauf nicht an `openpyxl` hängen, sondern an zwei kleine Schnittstellen (`evaluation/manual_backend.py`):
 `TargetSource` (liefert Ziele: Blatt, Stufe, Aufgabe, Antwort, Kontext, ggf. vorhandenen Hinweis) und `ResultSink` (nimmt Tutor- und Judge-Ergebnisse samt Journal an).
 `WorkbookBackend` (Teil A, bestehendes Verhalten, byte-identische Regressionstests) und `H5Backend` (Pipeline) implementieren sie. Die Pipeline ruft **dieselben** Funktionen
-(`run_tutor_round`, `run_manual_judge`) mit `H5Backend` auf; es gibt keine zweite Implementierung von Payload-Bau, Fehlersemantik oder Alias-Prüfung. Dadurch entfallen im Pipelinepfad
+(`run_tutor_round`, `run_judge`) mit `H5Backend` auf; es gibt keine zweite Implementierung von Payload-Bau, Fehlersemantik oder Alias-Prüfung. Dadurch entfallen im Pipelinepfad
 per-Judge-Workbookkopien, `rep01…`-Workbooks, Excel-Slotbeschränkungen und die Excel-Dateisperre.
 
 ### B.2a.8 Brücken zu Excel (nur Ein-/Ausgabe)
@@ -920,7 +985,7 @@ pipeline-run  --execute-live:
      a. Variante V_i laden → Linter (inkl. Scope) → Server starten (oder extern prüfen) → /health + Config-Hash notieren
      b. Tutor-Phase (Dev-Blätter × `levels.evaluated` × T × Wiederholungen): run_tutor_round (resume-sicher)
      c. Guards: automatische Checks auf den Tutor-Zeilen des Stores (offline, Ergebnisse nach /checks/results)
-     d. Judge-Phase je Judge J: run_manual_judge(judge_model=…, reference_policy=baseline, backend=H5Backend) → /judge/attempts
+     d. Judge-Phase je Judge J: run_judge(judge_model=…, reference_policy=baseline, backend=H5Backend) → /judge/attempts
      e. Auswertung (Teil C): gepaarter Vergleich V_i ↔ Baseline und ↔ Elternvariante; Entscheidung Akzeptiert/Verworfen/Unklar
      f. Stopp, wenn: Budget erschöpft | max_iterations | patience ohne min_gain | Stopp-Datei | Fehler
      g. Vorschlag V_{i+1}: manuell (B.6) oder Optimierer-Route (Teil D)
@@ -1012,17 +1077,17 @@ die Guard-Funktionen sind dafür bereits stufengenerisch zu implementieren, aber
 | **B2** | `ServerManager` (spawn/external): Subprozess-Start mit Env-Merge, Port-Wahl, `/health`-Warten, `config_sha256`/`rules_id`-Prüfung, sauberes Beenden; Secrets nie loggen; **eigene DB je Variante und Löschhinweis nach dem Lauf (I-17)**; Preflight prüft `judge_parameters.max_tokens` (I-15). | `evaluation/pipeline_server.py` | Tests mit Fake-Prozess/Fake-Transport; Env enthält keine Keys in Logs; Timeout/Crash-Behandlung. |
 | **B3** | Dev/Holdout-Split nach Antwortgruppe, Stratifikation nach STACK-Status/Fehlerklasse, Ablage in `/frozen/sheets`. | `evaluation/pipeline_split.py` | Tests: Determinismus, keine Gruppen in beiden Mengen, Vorlage→18 Gruppen (13/5), Duplikatblätter ausgeschlossen, Seed-Änderung ändert Split. |
 | **B4** | `RequestLimiter` + Rekonstruktion aus den Store-Journalen. | `evaluation/pipeline_budget.py` | Tests: Fenster, Gewichte, Rekonstruktion aus Store-Journalen, Obergrenze, 429-Pause. |
-| **B5** | `manual_judge` erweitern (A5) und Judge-Endpoints je `judges[]` ansprechen; Policy **und `generator_rule_settings`** der Baseline einfrieren (I-14). | `evaluation/manual_judge.py` | Payload-Test: `hint_policy` und `generator_rule_settings` stammen aus Baseline, nicht aus Variante; gilt für jede Stufe. |
+| **B5** | `judge` erweitern (A5) und Judge-Endpoints je `judges[]` ansprechen; Policy **und `generator_rule_settings`** der Baseline einfrieren (I-14). | `evaluation/judge.py` | Payload-Test: `hint_policy` und `generator_rule_settings` stammen aus Baseline, nicht aus Variante; gilt für jede Stufe. |
 | **B6** | Guards-Adapter auf Store-Zeilen (stufengenerisch, Stufe 0 ausgeführt); schreibt `/checks/results`. | `evaluation/manual_checks.py` | Tests: Offenlegung (literal/SymPy-begrenzt), Wortlimit, Stufennennung, Frage vorhanden, Verbosity-Drift, `inconclusive` bei fehlenden Prompts. |
 | **B7** | Orchestrator (`Pipeline`): Zustand aus Store-Journalen, Resume, Stopp-Datei, `/events`, Backup je Phase. | `evaluation/pipeline.py` | Tests mit vollständig gemocktem Transport: Normalablauf, 429-Unterbrechung+Resume, Fehler blockiert abhängige Phasen, kein Doppelcall, `levels.evaluated=[0]` erzeugt keine Calls für Stufen 1–4. |
 | **B8** | CLI-Subcommands (B.5), nie live ohne `--execute-live`. | `evaluation/__main__.py` | Tests: Exit-Codes, Gate, `pipeline-plan` offline ohne Netz. |
 | **B-S1** | **`PipelineStore`** (B.2a): Schema `tutor-store-1`, Transaktionen, Journale, Sperre (`pipeline.lock`, `HDF5_USE_FILE_LOCKING=FALSE`), Snapshot, Backup-Rotation, Siegel, `verify`, `to_dataframe`; `h5py` in `requirements-evaluation.txt`, `*.h5` in `.gitignore`; manueller Sperrentest auf `/mnt/d`. **Vor B1/B3/B7 umsetzen.** | `evaluation/store.py`, `requirements-evaluation.txt`, `.gitignore` | Alle Tests aus B.2a.11 (Store-Teil) grün; Prozessabbruch-/Sperrtests; keine Secrets im Store. |
-| **B-S2** | **Backend-Naht:** `TargetSource`/`ResultSink`, `WorkbookBackend` (Teil A, byte-identisches Verhalten) und `H5Backend`; `run_tutor_round`/`run_manual_judge` nehmen ein Backend (Standard Workbook). | `evaluation/manual_backend.py`, `evaluation/manual_round.py`, `evaluation/manual_judge.py` | Regressionstests: Workbook-Pfad unverändert; `H5Backend`-Lauf mit gemocktem Transport schreibt Journale, Resume und Alias-Konflikt (hart) funktionieren je Zeile; mehrere Judges je Hinweis. |
+| **B-S2** | **Backend-Naht:** `TargetSource`/`ResultSink`, `WorkbookBackend` (Teil A, byte-identisches Verhalten) und `H5Backend`; `run_tutor_round`/`run_judge` nehmen ein Backend (Standard Workbook). | `evaluation/manual_backend.py`, `evaluation/manual_round.py`, `evaluation/judge.py` | Regressionstests: Workbook-Pfad unverändert; `H5Backend`-Lauf mit gemocktem Transport schreibt Journale, Resume und Alias-Konflikt (hart) funktionieren je Zeile; mehrere Judges je Hinweis. |
 | **B-S3** | **Excel-Brücken:** `store-import-workbook`, `store-export-review`, `store-import-human`, `store-export-csv` (B.2a.8). | `evaluation/store_bridge.py`, `evaluation/__main__.py` | Tests aus B.2a.11 (Blindung, Human-Import, Legacy-Markierung); CLI-Exit-Codes. |
 | **B-S4** | Doku/Konventionen für den Store: `evaluation/README.md`, `AGENTS.md`, `docs/evaluation_protocol.md`-Abschnitt, Bedienung auf WSL/`/mnt/d`. | Doku | Konsistent; keine veralteten Excel-Angaben für den Pipelinepfad. |
 | **B9** | Halbautomatischer Vorschlag (`pipeline-propose`, B.6) mit wiederverwendbarer **Dev-only-Schwärzungsfunktion** (wird von Teil D genutzt). | `evaluation/pipeline_propose.py` | Test: enthält nur Dev-Daten, keine Holdout-/Validierungsjudge-Texte, keine Referenz/Hypothesen, keine Secrets. |
 
-Befehl (aus `code/`): `python -m pytest tests/test_store*.py tests/test_pipeline_*.py tests/test_evaluation_manual_judge.py -m "not integration" -v`
+Befehl (aus `code/`): `python -m pytest tests/test_store*.py tests/test_pipeline_*.py tests/test_judge_manual_scale.py -m "not integration" -v`
 (B0 zusätzlich: `python -m pytest tests/test_config.py tests/test_prompt_builder.py tests/test_runtime_config.py tests/test_tutor_rules.py tests/test_api.py -m "not integration" -v`).
 
 ## B.10 Risiken
@@ -1112,9 +1177,9 @@ negativ), Validierungs-Judge dieselbe Rangordnung (Variante ≥ Baseline) und Gu
   `judge_agreement`, `human_vs_judge`, `trajectory`, `failure_patterns`, `render_report_md`, Diagramme (matplotlib, Agg-Backend).
 - `derived/report.md` mit Pflichtkopf (C.6), Konfiguration (Hashes, Rubrik-ID, Policy-Diff je Variante), Tabellen/Diagramme,
   Ausschluss- und Fehlerliste.
-- Notebook `evaluation/notebooks/pipeline_auswertung.ipynb`: reiner Artefaktleser (`MODE='analyze'`-Prinzip; wählt `PIPELINE_ID`),
+- Notebook `evaluation/notebooks/auswertung.ipynb` (manueller Pfad, F11): liest Workbook/`derived`-CSVs offline; Kennzahlen Human ↔ Judge je Judge-Modell, Verteilungen, Plots (matplotlib). Für die Pipeline (Store) wird es erweitert (`PIPELINE_ID`),
   output-frei, offline ausführbar (Demo mit klar markierten Fixtures, nie mit Forschungskennzahlen verwechselbar).
-  Das alte `auswertung.ipynb` (Known Issue 13) wird nach C6 entfernt (A.7.3, Entscheidung E6).
+  Das frühere C6-Planblatt `pipeline_auswertung.ipynb` entfällt (E6 geändert): das existierende `auswertung.ipynb` ist die Auswertung und wird für den Store-Pfad erweitert.
 - Das Einzel-Experiment-Notebook (Teil A, Abschnitt 9) nutzt dieselben Lesefunktionen für seine Ergebnistabellen.
 
 ## C.5 Arbeitspakete (Teil C)
@@ -1126,7 +1191,7 @@ negativ), Validierungs-Judge dieselbe Rangordnung (Variante ≥ Baseline) und Gu
 | **C3** | Judge-Übereinstimmung, Human↔Judge, Matrix. | dito | Tests: κ/Spearman auf Handbeispielen; keine Human-Werte → Abschnitt „nicht verfügbar“. |
 | **C4** | Entscheidungsregel (`decide_variant`) als reine Funktion mit Begründungsliste. | dito | Tabellentest je Regel (jede einzeln verletzbar). |
 | **C5** | Trajektorie, Fehlerbild (Stichwortzählung), Diagramme, `report.md`. | dito | Test: Report enthält Pflichtkopf; Demo-Fixtures sind markiert. |
-| **C6** | `pipeline_auswertung.ipynb`. | Notebook + Test | Offline Run All; output-frei. |
+| **C6** | `auswertung.ipynb` (F11) — manuelle Skala bereits umgesetzt (`tests/test_auswertung_notebook.py`); Store-Erweiterung offen. | Notebook + Test | Offline Run All; output-frei. |
 | **C7** | Doku: `evaluation/README.md` (Pipeline-Kapitel), `docs/evaluation_protocol.md` (Abschnitt „manuelle Skala/Pipeline“, **ohne** `eval-protocol-2` umzubenennen), `docs/eval/…` (Befundtemplate), `AGENTS.md`. | Doku | Konsistent, keine veralteten Notebooknamen. |
 
 ## C.6 Validität und Wortlaut (verbindlich in jedem Bericht)
@@ -1260,7 +1325,7 @@ Client (`tests/test_pipeline_optimizer.py`): Request enthält nur Dev-Daten (Hol
 | **D5** | Bericht: Herkunft der Varianten (`manual`/`auto`), kumulativer Diff, Vergleich manueller vs. automatischer Vorschläge. | `evaluation/pipeline_report.py` | Test: Report enthält Herkunft und Diff. |
 | **D6** | Doku-Sync: `AGENTS.md` (Existing endpoints, Config-Tabelle, `app/evaluation_api.py`, `evaluation/`-Modultabelle, Known Issues/Governance-Hinweis), `code/app/README.md`, `code/evaluation/README.md`. | Doku | Konsistent; keine Credential-Werte. |
 
-Befehl (aus `code/`): `python -m pytest tests/test_evaluation_optimizer_api.py tests/test_pipeline_optimizer.py tests/test_evaluation_judge.py tests/test_evaluation_manual_judge.py -m "not integration" -v`
+Befehl (aus `code/`): `python -m pytest tests/test_evaluation_optimizer_api.py tests/test_pipeline_optimizer.py tests/test_evaluation_judge.py tests/test_judge_manual_scale.py -m "not integration" -v`
 
 ## D.10 Risiken und Abnahme
 
@@ -1302,8 +1367,8 @@ Nie Live-Läufe im Rahmen der Entwicklung; Verifikation ausschließlich mit Mock
 
 | ID | Entscheidung | Quelle |
 |---|---|---|
-| E1 | Alte Notebooks `manuelle_runde`/`llm_bewertung` werden nach Abnahme gelöscht (A.7.2). | F1 |
-| E2 | `evaluation/notebook.py` und der Rest von `test_evaluation_notebook.py` werden nach Portierung entfernt (A.7.3, Stufe 2). | F1 |
+| E1 | ~~Alte Notebooks `manuelle_runde`/`llm_bewertung` werden nach Abnahme gelöscht (A.7.2).~~ **Erledigt** (A.7 Stufe 1, Commit `69e079a`). | F1 |
+| E2 | ~~`evaluation/notebook.py` und der Rest von `test_evaluation_notebook.py` werden nach Portierung entfernt (A.7.3, Stufe 2).~~ **Erledigt** (A.7 Stufe 2, Commit `658151d`; verschobene Funktionen → `server_config.py`/`prompt_preview.py`). | F1 |
 | E3 | Kontextflags: Vorlage einmalig auf `STANDARD_CONTEXT` normalisieren, danach strikt prüfen (A0, A.2). | F2 |
 | E4 | `TUTOR_EXTRA_RULES` wird gebaut (B0, B.4.3). | F3 |
 | E5 | Optimierer-Route wird gebaut, eigenes Schlusskapitel (Teil D). | F4 |
@@ -1314,7 +1379,7 @@ Nie Live-Läufe im Rahmen der Entwicklung; Verifikation ausschließlich mit Mock
 
 | ID | Frage | Empfehlung |
 |---|---|---|
-| **E6** | `auswertung.ipynb` (historisch, CWD-relativ) ersetzen? | Durch `pipeline_auswertung.ipynb` ersetzen und dann entfernen (A.7.3); nicht vorher. |
+| **E6** | `auswertung.ipynb` (historisch, CWD-relativ) ersetzen? | **Geändert durch Nutzerentscheidung (2026-12-09):** `auswertung.ipynb` bleibt und ist jetzt das **aktuelle** Auswertungs-Notebook (F11; `load_results`-Basis, Kennzahlen, Plots, Phase 3). `pipeline_auswertung.ipynb` wird nicht gebaut; die Pipeline-Auswertung (Store) erweitert es später. Known Issue 13 in `AGENTS.md` geschlossen. |
 | **E7** | Judge-Eingabe auf effektive Kontextflags umstellen (verändert Judge-Input gegenüber früheren Runden)? | Ja, aber nur im Experiment-/Pipeline-Pfad mit Versionsmarke `judge_input_version=2`; alte Runden unverändert lassen und nicht mit neuen Ratings vermischen. Mit standardisierter Vorlage und Stufe 0 ohnehin deckungsgleich. |
 | **E8** | Mehrere Judge-Endpoints: eigene Serverinstanzen je Backend oder serverseitiges Judge-Profil? | Eigene Instanzen (keine App-Änderung nötig). |
 | **E9** | Wie wird mit dem strukturellen Stufe-0-Defizit bei korrekten Antworten umgegangen (1.4 Nr. 7)? Optionen: (a) nur `Falsch` optimieren, `Richtig` als Guard (Plan-Standard); (b) separates Experiment mit Stage-0-Cap inkl. Score (`TUTOR_STAGE0_CONTEXT_OPTIONS` + `include_score`) als Deployment-Bedingung; (c) Diagnosemodus `model`. | (a) jetzt; (b)/(c) als eigene, später definierte Bedingungen mit eigenem Baseline-Vergleich. |
@@ -1326,15 +1391,16 @@ Nie Live-Läufe im Rahmen der Entwicklung; Verifikation ausschließlich mit Mock
 ## 5. Pflichtlektüre für den umsetzenden Agenten
 
 `AGENTS.md` (insb. „Core Design Principles“, „evaluation/“, „Security“, „Definition of Done“),
-`code/evaluation/README.md`, `code/evaluation/notebooks/README.md`, `code/evaluation/manual_judge.py`,
-`code/evaluation/manual_export.py`, `code/evaluation/notebook.py` (nur zum Verschieben/Rückbau), `code/app/evaluation_api.py` (Zeilen ≈ 520–730:
-`ManualJudgeRequest`, `build_manual_judge_messages`, `/manual-judge`), `code/app/prompt_builder.py` (Regeln ab Zeile ≈ 70),
+`code/evaluation/README.md`, `code/evaluation/notebooks/README.md`, `code/evaluation/judge.py` (rubric-1.0 und
+manuelle Skala, zusammengeführt), `code/evaluation/judge_export.py`, `code/app/evaluation_api.py` (eine Route
+`/api/evaluation/judge` mit Feld `rubric`), `code/app/prompt_builder.py` (Regeln + `build_judge_messages`, beide Rubriken),
 `code/app/config.py` (Parser, `TUTOR_STAGE0_CONTEXT_OPTIONS`), `code/app/runtime_config.py` (`effective_context_options`, `public_configuration`),
-`code/app/hint_policy.py`, `code/tests/test_tutor_rules.py` (nutzt `prepare_run`), h5py-Dokumentation zu Compound-Datasets, variabler Zeichenkettenlänge und Dateisperren (HDF5_USE_FILE_LOCKING), `docs/eval/auswertung_erstantworten_AZ.md`,
+`code/app/hint_policy.py`, `code/tests/test_tutor_rules.py` (Planung über `cases_from_tasks` + `create_run`), h5py-Dokumentation zu Compound-Datasets, variabler Zeichenkettenlänge und Dateisperren (HDF5_USE_FILE_LOCKING), `docs/eval/auswertung_erstantworten_AZ.md`,
 `docs/eval/auswertung_llm_bewertung_realrunde.md`, `docs/diagnose_manual_judge_regeln_provider_api_2026-12-08.md`,
 `docs/diagnose_provider_abgleich_und_evaluation_endpoint_2026-12-08.md`,
 `docs/diagnose_evaluation_credential_und_anthropic_json_schema_2026-12-08.md`.
 
 Ausdrückliche Warnungen: keine Live-Provider-Calls zur Dokumentationsaktualisierung; Schlüssel nie lesen/loggen/anzeigen;
-nie gegen die echten Experiment-/Run-Ordner oder `data/tutor.db` testen; die echte lokale Vorlage nur über `manual-template` (Trockenlauf zuerst, Backup)
-verändern; Modellnamen vor dem Einsatz über die Serverkonfiguration verifizieren (Aliasse ändern sich).
+nie gegen die echten Experiment-/Run-Ordner oder `data/tutor.db` testen; die echte lokale Vorlage nur über die Notebook-Zelle „Vorlage prüfen“ mit
+`NORMALIZE_TEMPLATE_WRITE=True` (Trockenlauf zuerst, Backup) oder ausdrücklich beauftragt verändern; Modellnamen vor dem Einsatz über die
+Serverkonfiguration verifizieren (Aliasse ändern sich).

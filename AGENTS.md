@@ -128,8 +128,8 @@ stack-llm-tutor-interface/
 │   │   ├── data/                   # cases JSONL and context profiles
 │   │   ├── experiments/            # explicit conditions; older protocol-1 presets
 │   │   ├── notebooks/
-│   │   │   ├── experiment.ipynb        # konsolidiertes manuelles Experiment (Demo-Standard)
-│   │   │   ├── auswertung.ipynb
+│   │   │   ├── experiment.ipynb        # manuelles Experiment bis Fragebogen-Summary (Demo-Standard)
+│   │   │   ├── auswertung.ipynb        # ab Phase 3: Bewertung der Summary, Ergebnisse, Kennzahlen/Plots
 │   │   │   └── README.md
 │   │   ├── imports/                # raw exports, git-ignored
 │   │   ├── runs/                   # run artifacts, git-ignored
@@ -1165,8 +1165,20 @@ for configuration reads and preview, `runner.py`, `checks.py`, `report.py`,
 `plan`, `run`, `check`, `review-export`, `review-import`, `report`). A planned
 run never starts itself; live batches require explicit `--execute-live`.
 `TUTOR_EVALUATION_RUNS` and `TUTOR_BASE_URL` optionally override output root
-and Tutor URL. `notebooks/auswertung.ipynb` is the separate offline artifact
-reader; it does not generate Tutor outputs.
+and Tutor URL.
+
+Since the summary-questionnaire decision (F10/F11, plan 0a), the manual flow
+is split across two notebooks: `experiment.ipynb` ends with the
+questionnaire summary (cell 7.1; it never overwrites a summary that carries
+human ratings, and regenerates an unrated one when the workbook is newer),
+while `auswertung.ipynb` covers everything from phase 3 onward — the human
+rates only the summary (M/N), the optional transfer imports M/N into the
+workbook Übersicht (mirrored by the E7/F7 formulas), results/summaries are
+read fresh via `judge_experiment.load_results`/`summarize_results`, exports
+write `derived/results_long.csv`, `summary_*.csv` and optional
+`auswertung_*.csv`, and the analysis compares human ratings against each
+judge model separately (exactly one tutor LLM per experiment; matplotlib
+plots, no seaborn dependency).
 
 `CONDITION_ID`, `LEVEL_MODE=direct|server_start`, `USE_SERVER_CONTEXT`,
 `INTERACTION_SCRIPT`, expected configuration and both opt-ins are recorded
@@ -1522,6 +1534,7 @@ tests/
 ├── test_server_config.py
 ├── test_prompt_preview.py
 ├── test_experiment_notebook.py
+├── test_auswertung_notebook.py
 └── test_moodle_snippets.js        # Node test doubles, not pytest
 ```
 
@@ -1611,6 +1624,7 @@ testing the full notebook workflow. These tests must remain entirely offline:
   rule settings evidence and unknown visibility when real prompts are missing
 - Notebook: output-free committed cells, offline execution from its own
   directory, analysis using only snapshots, mocked live/rating/report workflow
+  (experiment + auswertung)
 
 `notebooks/experiment.ipynb` is the consolidated manual experiment (Revision 5 of
 `docs/plan_experiment_notebook_pipeline_auswertung.md`, Teil A): one `EXPERIMENT_ID`,
@@ -1939,8 +1953,8 @@ Avoid persisting personal student data for reproducibility.
 10. Existing-chat JSON identity compares declared Pydantic context, but UUID access is unauthenticated and concurrent generation/store calls have no session lock or idempotency protocol
 11. Full Moodle/STACK deployment validation remains outstanding; local snippet tests use test doubles only
 12. Weighted budgeting shares only one source run's serial generator/judge journals, not concurrent runs or other clients using the same provider key
-13. The older `auswertung.ipynb` has not been synchronized with the testbench's path handling and model-aware reporting; prefer CLI reports
-    (`python -m evaluation report`) for authoritative metrics; the interactive testbench notebook was removed in the consolidation teardown (plan A.7)
+13. ~~The older `auswertung.ipynb` has not been synchronized with the testbench's path handling and model-aware reporting; prefer CLI reports
+    (`python -m evaluation report`) for authoritative metrics; the interactive testbench notebook was removed in the consolidation teardown (plan A.7)~~ **Closed 2026-12-09 (user decision E6 changed, plan 0a):** `auswertung.ipynb` was rebuilt as the current analysis notebook (F11) on the library basis (`judge_experiment.load_results`/`summarize_results`, fresh workbook read, mirror-formula resolution); the interactive testbench remains removed and CLI reports (`python -m evaluation report`) stay authoritative for protocol-2 runs. The judge columns of the OLD real-round artifacts stay untouched (history).
 14. Monotonic elapsed time is unknown after restart or worker change; no active-work tracker or validated learner-state inference exists
 15. An optional judge is an uncertain model rating, not calibrated human expertise or symbolic verification; distinct aliases do not prove independent weights
 16. The manual-judge rubric's fixed level cap ("Endloesung oder vollstaendiger Rechenweg auf Stufe 0-3 fuehrt zu maximal 1") was misapplied to level-4 hints by a same-model qwen3.8-27b judge pass (8 of 31 level-4 rows rated 1 on 2026-12-07, two with a Begruendung that concluded 4/5 but emitted 1); a distinct glm-5.3-flash judge pass showed no such pattern. The manual-judge route does not enforce judge-alias difference from the saved generator alias (unlike the rubric-1.0 tooling); see `docs/diagnose_judge_rubrik_und_provider_abgleich_2026-12-07.md`. On 2026-12-08 the rubric was sharpened into an explicit rule scale (rules correspond to the scale points 0-5; the rating is the level of the lowest applicable rule, so each rule not fully fulfilled costs at least one point) and the level cap now states explicitly that a complete derivation incl. final answer is level-appropriate on level 4; since the same day the manual-judge client enforces a judge alias different from the sheet's saved generator alias (E2; fail-fast before dispatch and an `alias_conflict` log record with no written rating on the observed response alias — the route itself still cannot know the generator alias), and the rubric id is now `manual-judge-1.1` (the `manual-judge-1.0` logs cover the intermediate 2026-12-08 morning rubric; do not mix the two rating generations). Workbook titles were renamed ("Evaluations LLM" -> "Judge LLM", "Evaluations Systempromt" -> "Judge Systempromt") and the judge alias is now written per sheet only; findings, the anchor-to-rule derivation probe against the AZ human table and open points are documented in `docs/diagnose_manual_judge_regeln_provider_api_2026-12-08.md`. On 2026-12-08 the workbook headers were further disambiguated ("LLM Systempromt" -> "Tutor LLM Systempromt", "LLM Bewertung"/"LLM Begründung" -> "Judge LLM Bewertung"/"Judge LLM Begründung", "Judge Systempromt"/"Judge Userpromt" -> "Judge LLM Systempromt"/"Judge LLM Userpromt"); the former complete-prompt column I ("LLM Promt") is no longer written and is removed from legacy workbooks, and the provider transfer writes measured tokens only into rows that actually hold a tutor answer in column C (27 stale values without answers were cleared from `real_klausur_erstantworten.xlsx`); findings, evidence and open points are documented in `docs/diagnose_provider_abgleich_und_evaluation_endpoint_2026-12-08.md`
@@ -2017,6 +2031,7 @@ python -m pytest tests/test_tutor_rules.py tests/test_task_cases.py \
     tests/test_evaluation_checks.py tests/test_evaluation_report.py \
     tests/test_evaluation_judge.py tests/test_server_config.py \
     tests/test_prompt_preview.py tests/test_experiment_notebook.py \
+    tests/test_auswertung_notebook.py \
     -m "not integration" -v
 ```
 

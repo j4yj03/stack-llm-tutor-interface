@@ -232,9 +232,12 @@ Idempotenzprotokoll. Mehrfaches POSTen kann weitere Antworten erzeugen.
 
 ## Forschungsprojekt
 
-Das [Experiment-Notebook](code/evaluation/notebooks/experiment.ipynb) deckt
-den manuellen Evaluationszyklus ab (Vorlage → Tutor → Judge → Mensch →
-Ergebnistabelle; Standard Offline-Demo ohne LLM-Aufrufe). Bedingungs-/
+Der manuelle Evaluationszyklus läuft über zwei Notebooks:
+das [Experiment-Notebook](code/evaluation/notebooks/experiment.ipynb)
+(Vorlage → Tutor → Judge → Fragebogen-Summary) und das
+[Auswertungs-Notebook](code/evaluation/notebooks/auswertung.ipynb)
+(Mensch bewertet die Summary → Transfer → Ergebnisse, Kennzahlen Human ↔
+Judge, Plots; Standard Offline-Demo ohne LLM-Aufrufe). Bedingungs-/
 Skriptmatrizen, automatische Checks, neutrale Reviewboegen, Zweitmodellratings
 und Läufe ueber die Tutor-API laufen über Experiment-JSON und CLI
 (`validate`, `plan`, `run --execute-live`, `check`, `review-export`,
