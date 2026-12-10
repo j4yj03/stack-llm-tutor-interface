@@ -240,6 +240,7 @@ def run_checks(
             "level_mode": generation.get("level_mode", "direct"),
             "stage": stage,
             "policy_mode": policy_mode,
+            "prompt_revision": returned.get("prompt_revision"),
         },
         "" if identities_ok else "Zurückgegebene Identität weicht ab.",
         attempt_id, job_id,

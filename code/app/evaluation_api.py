@@ -1,6 +1,7 @@
 """Opt-in, authenticated configuration and second-model assessment endpoints.
 
-One judge route serves both rubrics (judge-rubric-1.0-v2 and manual-judge-1.1,
+One judge route serves both rubrics (judge-rubric-1.0-v2 and the
+revision-derived manual scale `manual-judge-<TUTOR_PROMT_REVISION>`,
 selected by the request field `rubric`). Prompt building lives in
 app/prompt_builder.py (build_judge_messages); request/response models in
 app/schemas.py. This router neither imports the evaluation client nor creates
@@ -18,7 +19,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
-from app import config
+from app import config, prompt_texts
 from app.hint_policy import HintPolicy
 from app.llm import LLMClient, LLMError, LLMRateLimitError, create_llm_client
 from app.prompt_builder import build_judge_messages
@@ -26,7 +27,6 @@ from app.schemas import (
     JUDGE_OUTPUT_SCHEMA,
     JUDGE_RULE_ID,
     MANUAL_SCALE_OUTPUT_SCHEMA,
-    MANUAL_SCALE_RULE_ID,
     JudgeVerification,
     Judgement,
     JudgeRequest,
@@ -80,7 +80,11 @@ def _configuration(policy: Optional[HintPolicy] = None) -> dict:
         "configuration": configuration,
         "config_sha256": configuration_hash(configuration),
         "rule_id": JUDGE_RULE_ID,
-        "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
+        "manual_judge_rule_id": prompt_texts.PROMPT_TEXTS.manual_scale_rule_id,
+        # Prompttextrevision der Rubrik (config/promts/prompts.json). Die
+        # Rubrik-ID bleibt stabile Logidentitaet; nur zusammen mit dieser
+        # Revision ist belegt, welcher Rubriktext tatsaechlich galt.
+        "prompt_revision": prompt_texts.PROMPT_TEXTS.revision,
         "judge_model": config.EVALUATION_JUDGE_LLM or None,
         "judge_api_mode": _judge_api_mode(),
         "judge_parameters": {
@@ -117,10 +121,11 @@ def judge_tutor_output(payload: JudgeRequest, request: Request) -> dict:
 
     rubric = "judge-rubric-1.0-v2": Likert-/Choice-Bewertung mit getrennter
     diagnostic_question_quality und diagnosis_match. rubric =
-    "manual-judge-1.1": 0-5-Regelskala der manuellen Runde (Kalibrierungs-
-    artefakt, getrennt von Human- und rubric-1.0-Ratings).
+    "manual-judge-<Revision>": 0-5-Regelskala der manuellen Runde
+    (Kalibrierungsartefakt, getrennt von Human- und rubric-1.0-Ratings);
+    die ID folgt TUTOR_PROMT_REVISION, aeltere Logs bleiben historisch.
     """
-    manual_scale = payload.rubric == MANUAL_SCALE_RULE_ID
+    manual_scale = payload.rubric == prompt_texts.PROMPT_TEXTS.manual_scale_rule_id
     configured_model = config.EVALUATION_JUDGE_LLM
     if not configured_model:
         raise HTTPException(status_code=400, detail="An explicit evaluation judge LLM must be configured.")
@@ -198,7 +203,7 @@ def judge_tutor_output(payload: JudgeRequest, request: Request) -> dict:
     if manual_scale:
         return {
             **base,
-            "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
+            "manual_judge_rule_id": prompt_texts.PROMPT_TEXTS.manual_scale_rule_id,
             "execution_source": "live_manual_judge_api",
             "manual_judgement": outcome.model_dump(),
         }

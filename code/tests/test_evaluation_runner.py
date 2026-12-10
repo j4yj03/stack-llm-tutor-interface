@@ -65,9 +65,9 @@ def fake_transport_factory(status=200, body=None, error=None):
     return transport
 
 
-def success_body(index=0):
+def success_body(index=0, config_sha256=None):
     payload_hint = "Hinweis " + str(index)
-    return {
+    body = {
         "chat_id": "11111111-1111-4111-8111-111111111111",
         "question_id": "ableitung_kettenregel_exp_001",
         "hint_level": 1,
@@ -80,6 +80,9 @@ def success_body(index=0):
         ],
         "context_options": {"include_question_text": True},
     }
+    if config_sha256 is not None:
+        body["config_sha256"] = config_sha256
+    return body
 
 
 class ManualClock:
@@ -321,3 +324,76 @@ def test_classify_mapping():
     assert _classify(None, "timeout") == "transport_ambiguous"
     assert _classify(None, "connection") == "transport_ambiguous"
     assert _classify(None, "request") == "transport_error"
+
+
+# --------------------------------------------------------------------------
+# Promptrevision: Beobachtung, Pinnen und Drift
+# --------------------------------------------------------------------------
+
+def _health_body(revision=None):
+    body = {"tasks_loaded": 2, "default_model": "x", "config_sha256": "0" * 64}
+    if revision is not None:
+        body["prompt_revision"] = revision
+    return body
+
+
+def _transport_with_revision(revision, response_revision=None):
+    calls = []
+    digest = "0" * 64
+
+    def transport(method, url, payload, timeout):
+        if method == "GET":
+            return 200, _health_body(revision), None, ""
+        calls.append(payload)
+        body = success_body(config_sha256=digest)
+        body["prompt_revision"] = response_revision
+        return 200, body, None, ""
+
+    transport.calls = calls
+    return transport
+
+
+def test_runner_records_and_pins_the_observed_prompt_revision(tmp_path):
+    run_dir = make_run_dir(tmp_path)
+    transport = _transport_with_revision("r1", response_revision="r1")
+    stats = Runner(run_dir=run_dir, transport=transport,
+                   sleep=ManualClock().sleep, clock=ManualClock().clock).run(execute_live=True)
+    assert stats["success"] == stats["planned"]
+    manifest = load_manifest(run_dir)
+    assert manifest["runtime"]["prompt_revision"] == "r1"
+    generations = [
+        json.loads(line)
+        for line in (run_dir / "generations.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert {record["returned"]["prompt_revision"] for record in generations} == {"r1"}
+
+
+def test_runner_blocks_resume_on_prompt_revision_change(tmp_path):
+    run_dir = make_run_dir(tmp_path)
+    Runner(run_dir=run_dir, transport=_transport_with_revision("r1"),
+           sleep=ManualClock().sleep, clock=ManualClock().clock).run(execute_live=True)
+    with pytest.raises(RunnerError, match="prompt revision"):
+        Runner(run_dir=run_dir, transport=_transport_with_revision("r2"),
+               sleep=ManualClock().sleep, clock=ManualClock().clock).run(
+                   execute_live=True, resume=True, retry_failed=True)
+
+
+def test_runner_marks_response_revision_drift_as_configuration_mismatch(tmp_path):
+    run_dir = make_run_dir(tmp_path)
+    transport = _transport_with_revision("r1", response_revision="r2")
+    stats = Runner(run_dir=run_dir, transport=transport,
+                   sleep=ManualClock().sleep, clock=ManualClock().clock).run(execute_live=True)
+    # Ein Revisionsdrift bricht den Lauf ab (konfigurationsinvalid); kein Erfolg.
+    assert stats["configuration_mismatch"] >= 1
+    assert stats["success"] == 0
+
+
+def test_runner_still_runs_without_a_prompt_revision(tmp_path):
+    """Alte Server ohne Revisionsangabe bleiben nutzbar; nichts wird geraten."""
+    run_dir = make_run_dir(tmp_path)
+    transport = _transport_with_revision(None)
+    stats = Runner(run_dir=run_dir, transport=transport,
+                   sleep=ManualClock().sleep, clock=ManualClock().clock).run(execute_live=True)
+    assert stats["success"] == stats["planned"]
+    assert "prompt_revision" not in load_manifest(run_dir)["runtime"]

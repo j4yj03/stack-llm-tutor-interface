@@ -351,6 +351,9 @@ def create_run(
         "condition_id": experiment.condition_id,
         "expected_config_sha256": expected_hash,
         "expected_configuration": expected,
+        # Promptrevision als Bedingungsmerkmal: beobachtet (Health/antwort)
+        # und optional aus dem erwarteten Konfigurationssnapshot gepinnt.
+        "prompt_revision": expected.get("prompt_revision") if expected is not None else None,
         "level_mode": experiment.level_mode,
         "use_server_context": experiment.use_server_context,
         "interaction_script": [turn.model_dump(mode="json") for turn in experiment.interaction_script],
@@ -874,6 +877,11 @@ class Runner:
             if outcome == "success" and runtime.get("config_sha256"):
                 if not isinstance(body, dict) or body.get("config_sha256") != runtime["config_sha256"]:
                     outcome = "configuration_mismatch"
+                elif (runtime.get("prompt_revision") is not None
+                        and body.get("prompt_revision") != runtime["prompt_revision"]):
+                    # Prompttextdrift: die Revision steckt nicht im Hash und wird
+                    # deshalb hier separat gegen die gepinnte Bedingung geprueft.
+                    outcome = "configuration_mismatch"
                 elif body.get("configuration") is not None:
                     try:
                         observed = validate_public_configuration(body)
@@ -993,6 +1001,29 @@ class Runner:
             "default_model": default_model,
             "config_sha256": digest,
         }
+        # Beobachtete Promptrevision: optionales Bedingungsmerkmal neben dem
+        # Konfigurationshash. Erst beobachten, dann auf Drift pruefen.
+        observed_revision = body.get("prompt_revision")
+        if observed_revision is not None and (
+                not isinstance(observed_revision, str) or not observed_revision.strip()):
+            raise RunnerError("Invalid prompt revision in Tutor health response")
+        expected_revision = manifest.get("prompt_revision")
+        if observed_revision is not None:
+            if expected_revision is not None and observed_revision != expected_revision:
+                raise RunnerError(
+                    "Tutor health prompt revision differs from the pinned condition"
+                )
+            if (previous.get("prompt_revision") is not None
+                    and observed_revision != previous["prompt_revision"]):
+                raise RunnerError(
+                    "Tutor health prompt revision differs from the pinned identity; "
+                    "resume is forbidden"
+                )
+            runtime["prompt_revision"] = observed_revision
+        elif previous.get("prompt_revision") is not None:
+            raise RunnerError(
+                "Tutor health no longer reports a prompt revision; resume is forbidden"
+            )
         needs_config = bool(
             expected or manifest.get("use_server_context")
             or manifest.get("level_mode") == "server_start"
@@ -1069,6 +1100,7 @@ def _extract_returned(body: Optional[dict]) -> Optional[dict]:
     for key in (
         "baseline_hint_level", "start_decision", "adaptation", "hint_policy",
         "configuration", "config_sha256", "policy_mode", "stage",
+        "prompt_revision",
         "diagnosis_hypothesis", "start_prompt_messages", "llm_operations",
         "requested_context_options",
     ):

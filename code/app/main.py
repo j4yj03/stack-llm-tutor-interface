@@ -17,7 +17,7 @@ from fastapi import (
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from app import config
+from app import config, prompt_texts
 from app.adaptation import decide_hint_level
 from app.chat_store import ChatStore
 from app.config import (
@@ -423,6 +423,10 @@ def tutor_response(chat_id: str, level: int, model: str, answer: str, messages: 
         "start_decision": state.get("start_decision", {}), "adaptation": state.get("adaptation", {}),
         "hint_policy": HINT_POLICY.get(level), "configuration": configuration,
         "config_sha256": configuration_hash(configuration), "policy_mode": config.TUTOR_POLICY_MODE,
+        # Beobachtete Prompttextrevision (TUTOR_PROMT_REVISION). Zusatzmetadatum,
+        # bewusst NICHT Teil von configuration/config_sha256: ein Revisionswechsel
+        # ist deshalb nur ueber dieses Feld nachweisbar, nicht ueber den Hash.
+        "prompt_revision": prompt_texts.PROMPT_TEXTS.revision,
         "stage": "diagnostic" if level == 0 else "hint", "diagnosis_hypothesis": hypothesis,
         "start_prompt_messages": state.get("start_decision", {}).get("prompt_messages"),
         "llm_operations": llm_operations,
@@ -507,6 +511,7 @@ def render_tutor_page(
             "chat_messages": chat_messages,
             "prompt": prompt_json,
             "context_options": options_json,
+            "prompt_revision": prompt_texts.PROMPT_TEXTS.revision,
             "max_hint_level": MAX_HINT_LEVEL,
             "max_chat_message_length": MAX_CHAT_MESSAGE_LENGTH,
             "error": error,
@@ -530,6 +535,9 @@ def health():
         "default_model": TUTOR_LLM_MODEL,
         "config_sha256": configuration_hash(public_configuration(HINT_POLICY)),
         "rules_id": config.TUTOR_RULES_ID,
+        # Zusatzmetadatum neben dem Konfigurationshash: die Promptrevision geht
+        # bewusst nicht in config_sha256 ein (Clients pruefen sie separat).
+        "prompt_revision": prompt_texts.PROMPT_TEXTS.revision,
     }
 
 

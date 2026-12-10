@@ -210,8 +210,13 @@ def test_server_rubric_consistency_and_no_evaluation_imports():
 
     assert schemas.LIKERT_FIELDS == report.LIKERT_FIELDS
     assert schemas.CHOICE_FIELDS == report.CHOICE_FIELDS
+    from app import prompt_texts
+
     assert schemas.JUDGE_RULE_ID == judge.JUDGE_RULE_ID
-    assert schemas.MANUAL_SCALE_RULE_ID == judge.MANUAL_SCALE_RULE_ID
+    # Rubrik-ID der manuellen Skala = manual-judge-<aktive Revision>; der
+    # Client (ohne App-Import) kennt nur das Praefix und liest die ID live.
+    assert schemas.MANUAL_SCALE_RULE_ID == prompt_texts.PROMPT_TEXTS.manual_scale_rule_id
+    assert judge.MANUAL_SCALE_RULE_ID_PREFIX == prompt_texts.MANUAL_SCALE_RULE_ID_PREFIX
     assert schemas.JUDGE_RULE_ID == evaluation_api.JUDGE_RULE_ID
     assert set(schemas.JudgeRatings.model_fields) == set(report.LIKERT_FIELDS + report.CHOICE_FIELDS)
     tree = ast.parse((CODE_DIR / "app" / "evaluation_api.py").read_text(encoding="utf-8"))
@@ -270,6 +275,11 @@ def test_protected_config_uses_active_policy_and_ascii_configuration_hash(api_cl
     assert body["config_sha256"] == configuration_hash(body["configuration"])
     assert judge._checked_configuration(body)["config_sha256"] == body["config_sha256"]
     assert body["rule_id"] == evaluation_api.JUDGE_RULE_ID
+    # Rubriktextrevision: Zusatzmetadatum neben der stabilen Rubrik-ID, nicht im Hash.
+    from app import prompt_texts
+
+    assert body["prompt_revision"] == prompt_texts.PROMPT_TEXTS.revision
+    assert "prompt_revision" not in body["configuration"]
     assert "private-evaluation-token" not in response.text
     assert config.TUTOR_LLM_API_KEY not in response.text if config.TUTOR_LLM_API_KEY else True
     assert calls == []

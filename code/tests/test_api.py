@@ -266,6 +266,8 @@ def test_start_renders_actual_prompt_and_script_free_forms(client, llm, start_pa
         )
     )
     assert '<pre id="debug-context-options">' in response.text
+    # Promptrevision im Debugbereich (Metadatum, nicht im config_sha256).
+    assert "Promptrevision: <code>r1</code>" in response.text
     assert "Aufgabenvariante" not in response.text
     assert "is_moodle_variant" not in response.context
     assert response.context["chat_messages"] == list(

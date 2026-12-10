@@ -6,6 +6,39 @@ Daten in `tasks/`. Laufzeitquelle ist `app/config.py`; Policytexte werden in
 API-Nutzung: [../app/README.md](../app/README.md); Vergleichslauf:
 [../evaluation/README.md](../evaluation/README.md).
 
+## `settings.json` und `code/tools/configtools.py`
+
+Nicht-geheime Einstellungen von `app/config.py` koennen als JSON-Defaults in
+`code/config/settings.json` bearbeitet werden. Reihenfolge beim Serverstart:
+**Prozessumgebung / `code/.env` > `settings.json` > eingebaute Defaults**.
+`code/.env` wird weiterhin normal geladen; vorhandene Eintraege dort verdecken
+JSON-Werte gleichen Namens. Die Einstellungen werden beim Start geladen, nicht
+waehrend des Betriebs. Fuer eine neue Versuchsbedingung Server neu starten und
+die beobachtete Konfiguration dokumentieren. Optional kann der Pfad mit
+`TUTOR_SETTINGS_PATH` (absolut oder relativ zum Prozessverzeichnis) gesetzt
+werden; das Tool verwendet den beim Start geladenen Pfad als Vorgabe.
+
+Vom Verzeichnis `code/` aus (Tkinter und grafische Sitzung fuer die GUI):
+
+```bash
+python tools/configtools.py
+python tools/configtools.py list
+python tools/configtools.py set TUTOR_START_LEVEL 2
+python tools/configtools.py set TUTOR_ASK_ACTIVATING_QUESTION false
+python tools/configtools.py set TUTOR_EXTRA_RULES '{"0": ["Frage nach dem Vorgehen."]}'
+python tools/configtools.py unset TUTOR_START_LEVEL
+```
+
+Die GUI zeigt Erklaerung und JSON-Typ pro Einstellung, speichert einzelne
+Werte und kann einen JSON-Override entfernen. In der CLI sind Strings direkt
+anzugeben, Zahlen/Boolean/Objekte als JSON-Werte. Schluessel und URLs (z. B.
+`TUTOR_LLM_API_KEY`, `EVALUATION_LLM_API_KEY`, `DATABASE_PATH` und Endpoint-URLs)
+werden nicht in `settings.json` akzeptiert; sie bleiben in `code/.env` oder der
+Prozessumgebung. Ungueltiges JSON, doppelte Schluessel, unbekannte Einstellungen
+und ungueltige Werte werden abgewiesen; eine extern veraenderte Datei muss
+vor einem GUI-Speichern neu geladen werden. Linux benoetigt fuer die GUI ggf.
+`python3-tk`; CLI-Befehle funktionieren ohne Tkinter.
+
 ## `hint_levels.json`
 
 Die aktive Policy braucht alle Stufen `0..MAX_HINT_LEVEL`, standardmaessig
@@ -47,6 +80,84 @@ aktive Stufen loesen `HintPolicyError` aus; es gibt keine stillen Defaults.
   die Referenz-Kontextfreigaben bleiben trotzdem aktiv.
 - Die Flags bilden zusammen mit `ContextOptions` im Prompt-Builder die **Doppelprüfung** für Lösungspreisgabe: Ein Abschnitt erscheint nur, wenn Option **und** Stufe beide `true` sind.
 - Passende Tests: `code/tests/test_hint_policy.py` und `code/tests/test_solution_disclosure.py`.
+
+## `promts/prompts.json`
+
+Eine Datei mit allen Prompttexten; oberster Schluessel ist die Revision
+(`TUTOR_PROMT_REVISION`, Standard `r1`). Geladen und validiert wird sie in
+`app/prompt_texts.py`, zusammengesetzt in `app/prompt_builder.py`.
+
+### Lokales Admin-Tool `code/tools/prompttools.py`
+
+Vom Verzeichnis `code/` aus starten (Tkinter und eine grafische Sitzung erforderlich):
+
+```bash
+python tools/prompttools.py
+```
+
+Unter Linux ohne installiertes Tkinter ggf. das Systempaket `python3-tk`
+nachinstallieren; der CLI-Import benoetigt Tkinter nicht.
+
+Die GUI zeigt Revisionen mit feldbezogenen Erklaerungen an. Bestehende Revisionen
+sind schreibgeschuetzt. Mit **Neue leere Revision** wird ein unvollstaendiger
+Entwurf erstellt (alle Pflichttexte ausfuellen); **Kopie als neue Revision**
+uebernimmt die ausgewaehlte Revision als Ausgangspunkt. Revisions-ID eingeben,
+Felder im Baum auswaehlen und bearbeiten; Regellisten als JSON-Array von Strings
+eingeben. **Revision speichern** validiert alle Felder und schreibt nur eine
+neue Revision. JSON importieren laedt ein gueltiges Revisionsobjekt in den
+GUI-Entwurf. Vorhandene Revisionen werden nicht ueberschrieben; bei extern
+geaenderter Datei ist vor dem Speichern **Neu laden** erforderlich.
+
+Ohne GUI kann eine vollstaendige Revision aus einem JSON-Objekt (Felder
+`description`, `tutor`, `judge`) oder aus `{"r2": { ... }}` importiert werden:
+
+```bash
+python tools/prompttools.py import --revision r2 --input /pfad/zur/revision.json
+python tools/prompttools.py --prompts /pfad/zu/prompts.json import --revision r2 --input /pfad/zur/revision.json
+```
+
+Die CLI prueft ID, JSON, doppelte Schluessel, Pflichtfelder und Platzhalter
+vor dem Schreiben; bei Fehler bleibt die Datei erhalten. Die Zielpfad-Vorgabe
+ist `TUTOR_PROMPTS_PATH` aus der Anwendungskonfiguration. Nach dem Speichern
+`TUTOR_PROMT_REVISION=r2` in der lokalen Umgebung setzen und den Tutor neu
+starten; das Tool selbst aktiviert keine Revision im laufenden Server. Fuer
+Vergleichslaeufe eine neue Bedingung und die beobachtete Revision dokumentieren.
+
+```text
+{
+  "r1": {
+    "description": "...",
+    "tutor": { "role_tutor": "...", "rules_base": [...], "sections": { ... } },
+    "judge": { "rubric_system": "...", "manual_scale_system": "..." }
+  }
+}
+```
+
+Pflichtteile je Revision: `tutor` mit allen Textbausteinen, Regellisten und
+genau den zwoelf Abschnittstiteln (`sections`) sowie `judge` mit beiden
+Rubriktexten. Fehlende, leere, doppelte oder unbekannte Eintraege verhindern
+den Start; dasselbe gilt fuer unbekannte Revisionen.
+
+Platzhalter sind literale Daten, keine Templates: ersetzt werden nur
+`{hint_level}`, `{level_name}`, `{level_goal}`, `{level_may_include}` und
+`{level_must_not_include}` in `role_tutor` sowie `{max_words}` in
+`rule_word_limit` (reines Ersetzen, kein `format`/`eval`). Andere
+`{name}`-Vorkommen sind ein Fehler; literale JSON-Klammern wie `{"hint": ...}`
+sind erlaubt.
+
+Grenzen:
+
+- Die Revision steht **nicht** in `configuration`/`config_sha256`. Ein
+  Textwechsel ist nur ueber das Metadatum `prompt_revision` nachweisbar
+  (`/health`, Tutor-Antworten, `/api/evaluation/config`, Experimentmanifest,
+  `Uebersicht!A1` der Mappen, Markdown-Berichte).
+- Die manuelle Skala erhaelt ihre Rubrik-ID aus der Revision:
+  `manual-judge-<TUTOR_PROMT_REVISION>` (Standard `manual-judge-r1`). Die ID
+  belegt damit den geltenden Rubriktext; aeltere Logs mit
+  `manual-judge-1.1` (und der Zwischenrubrik der 1.0-Logs) bleiben historisch.
+  `judge-rubric-1.0-v2` bleibt stabile Logidentitaet der protocol-2-Rubrik.
+- Eine Revision ist eine konfigurierte Bedingung, kein Qualitaetsnachweis.
+  Vergleiche brauchen gleiche Aufgaben, Modelle, Stufen und Stichproben.
 
 ## Policy-Overrides
 
@@ -118,6 +229,8 @@ Dateiaenderungen oder spaetere Envwerte erzeugen keinen Config-GET-Hot-Reload.
 | `TUTOR_ENFORCE_WORD_LIMIT` | `1` | Wortlimit im Tutorprompt und dessen Evaluationscheck aktiv; kein Produktionsfilter |
 | `TUTOR_LATEX_NOTATION` | `1` | LaTeX-Notationsregel im Tutorprompt (inline `\( \)`, abgesetzt `$$ $$`) fuer die KaTeX-Anzeige; keine Outputfilterung oder Notationskonvertierung |
 | `TUTOR_EXTRA_RULES` | leer | JSON-Objekt `{"all": [...], "0": [...]}` mit 1-8 Zusatzregeln (1-300 Zeichen, ohne Zeilenumbrueche) je Schluessel; nur Tutormodus; fail-fast bei Fehlern; in `tutor_rules.extra_rules` der Konfiguration nur bei gesetzter Regel enthalten (Standard-`config_sha256` unveraendert) |
+| `TUTOR_PROMPTS_PATH` | `config/promts/prompts.json` | Promptdatei, relativ zu `code/` oder absolut |
+| `TUTOR_PROMT_REVISION` | `r1` | Parent-Key der Promptdatei, 1-32 Zeichen `[A-Za-z0-9_.-]`; unbekannte Revision = Startfehler; nicht im `config_sha256` |
 | `HINT_LEVELS_PATH` | `config/hint_levels.json` | Basisdatei, relativ zu `code/` oder absolut |
 | `TUTOR_HINT_POLICY_JSON` | leer | Partieller/voller Datenoverride bestehender Stufen |
 

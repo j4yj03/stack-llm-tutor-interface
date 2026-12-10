@@ -16,7 +16,7 @@ import pytest
 import requests
 
 from evaluation import judge_experiment as ex
-from evaluation.judge import MANUAL_SCALE_RULE_ID
+from app.schemas import MANUAL_SCALE_RULE_ID
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "evaluation" / "notebooks" / "experiment.ipynb"
 CONFIG_MARK = "EXPERIMENT_ID = "
@@ -30,12 +30,32 @@ def _synthetic_template(path: Path) -> Path:
     overview = workbook.create_sheet("Übersicht")
     for col, title in enumerate(["", "Blatt", "Antwort", "Status", "Punkte"], start=1):
         overview.cell(row=1, column=col, value=title or None)
+    for col, title in enumerate(
+        ["Tutor LLM", "Tutor LLM Systempromt", "Tutor LLM Antwort (Stufe 0)",
+         "Menschliche Bewertung (0-5)", "Menschliche Bewertung Grund",
+         "Judge LLM Systempromt", "Judge LLM", "Judge LLM Bewertung (Stufe 0)",
+         "Judge LLM Begründung (Stufe 0)"], start=10,
+    ):
+        overview.cell(row=1, column=col, value=title)
     answers = {"R01": "-2*x*sin(x^2+1)", "R02": "-sin(x^2+1)*2*x"}
     statuses = {"R01": "Richtig", "R02": "Falsch"}
     for index, name in enumerate(answers, start=2):
         overview.cell(row=index, column=2, value=name)
         overview.cell(row=index, column=3, value=answers[name])
         overview.cell(row=index, column=4, value=statuses[name])
+        overview.cell(row=index, column=10,
+                      value='=INDIRECT("\'" & B%d & "\'!E2")' % index)
+        overview.cell(row=index, column=12,
+                      value='=INDIRECT("\'" & B%d & "\'!C7")' % index)
+        overview.cell(row=index, column=16,
+                      value='=INDIRECT("\'" & B%d & "\'!F2")' % index)
+        overview.cell(row=index, column=17,
+                      value='=INDIRECT("\'" & B%d & "\'!G7")' % index)
+    # AVG-Zeilen wie in der Vorlage: Labels in M/Q, Summenformeln darunter (keine Bewertungen).
+    overview.cell(row=36, column=13, value="AVG")
+    overview.cell(row=36, column=17, value="Judge LLM AVG")
+    overview.cell(row=37, column=13, value="=AVERAGE(M2:M34)")
+    overview.cell(row=37, column=17, value="=AVERAGE(Q2:Q34)")
     standard = json.dumps(ex.STANDARD_CONTEXT, indent=2, ensure_ascii=False)
     for name, answer in answers.items():
         ws = workbook.create_sheet(name)
@@ -145,6 +165,7 @@ DEMO_DEFAULTS = {
     "EXECUTE_LIVE": "False",
     "CONFIRM_ISOLATED_TUTOR": "False",
     "NORMALIZE_TEMPLATE_WRITE": "False",
+    "REPAIR_WORKBOOK_WRITE": "False",
     "TRANSFER_PROVIDER_USAGE_TUTOR": "False",
     "TRANSFER_PROVIDER_USAGE_JUDGE": "False",
     "LIMIT": "None",
@@ -280,6 +301,12 @@ def test_template_write_requires_live_gate(notebook_env):
         runner.run_all()
 
 
+def test_repair_write_requires_live_gate(notebook_env):
+    runner = _Runner({"REPAIR_WORKBOOK_WRITE = False": "REPAIR_WORKBOOK_WRITE = True"})
+    with pytest.raises(ValueError, match="REPAIR_WORKBOOK_WRITE"):
+        runner.run_all()
+
+
 # --------------------------------------------------------------------------
 # Live mit gemocktem Netz über die Notebook-Zellen
 # --------------------------------------------------------------------------
@@ -300,13 +327,22 @@ def test_mocked_live_roundtrip_through_notebook_cells(monkeypatch, notebook_env)
 
     # Phase 1: Tutor-Antworten über den Button-Handler (nicht Run All).
     experiment = notebook_env["runs"] / "manual" / "exp-demo-001"
+    summary_path = experiment / "derived" / "workbook_summary.xlsx"
+    blank_summary = openpyxl.load_workbook(summary_path, data_only=True)
+    assert blank_summary["Übersicht"]["L2"].value in (None, "")  # noch keine Tutor-Antwort
     runner.namespace["_on_send_all"](None)
     # Phase 2: Judge über den Button-Handler.
     runner.namespace["_on_judge_run"](None)
     # Fragebogen-Summary nach den Batches erneut ausführen: Mappe ist neuer,
-    # Summary noch unbewertet -> sie wird neu erzeugt.
+    # Summary noch unbewertet -> sie wird neu erzeugt (AVG-Zeilen sind keine Bewertungen).
     runner.run(runner.find("extract_overview_values"))
-    assert (experiment / "derived" / "workbook_summary.xlsx").is_file()
+    assert summary_path.is_file()
+    regenerated = openpyxl.load_workbook(summary_path, data_only=True)
+    reg = regenerated["Übersicht"]
+    assert reg["J2"].value == "tutor-alias"  # Tutor-Alias aus der Mappe aufgelöst
+    assert reg["L2"].value == "Welche Ableitungsregel nutzt du?"  # Tutor-Antwort (Stufe 0)
+    assert reg["P2"].value == "judge-alias"  # Judge-Alias
+    assert reg["Q2"].value == 4  # Judge-Bewertung als int
 
     workbook = experiment / "workbook.xlsx"
     assert experiment.is_dir()
@@ -327,6 +363,45 @@ def test_mocked_live_roundtrip_through_notebook_cells(monkeypatch, notebook_env)
     assert hashlib.sha256(notebook_env["template"].read_bytes()).hexdigest() == template_before
     assert all(url.endswith(("/health", "/api/evaluation/config")) or url.endswith(
         ("/api/tutor/start", "/api/evaluation/judge")) for _method, url in network.calls)
+
+
+def test_summary_rated_check_ignores_avg_rows_and_honors_regenerate_switch(monkeypatch, notebook_env, capsys):
+    network = _Network()
+    monkeypatch.setattr(requests, "get", network.get)
+    monkeypatch.setattr(requests, "post", network.post)
+    live = _Runner(LIVE_REPLACEMENTS)
+    live.run_all()  # Summary erzeugt (unbewertet); Mappe älter als Summary
+    summary_cell = live.find("extract_overview_values")
+    summary_path = notebook_env["runs"] / "manual" / "exp-demo-001" / "derived" / "workbook_summary.xlsx"
+
+    def cell_output():
+        capsys.readouterr()
+        live.run(summary_cell)
+        return capsys.readouterr().out
+
+    # Unbewertet und nicht stale -> "ist aktuell" (AVG-Zeilen sind keine Bewertungen).
+    assert "ist aktuell" in cell_output()
+    # Echte Bewertung auf einer Blattzeile -> Summary bleibt unangetastet.
+    book = openpyxl.load_workbook(summary_path)
+    book["Übersicht"].cell(row=2, column=13, value=3)
+    book.save(summary_path)
+    assert "bleibt unverändert" in cell_output()
+    # Bewertung wieder entfernen und Schalter setzen -> Regenerierung trotz mtime.
+    book = openpyxl.load_workbook(summary_path)
+    book["Übersicht"].cell(row=2, column=13).value = None
+    book.save(summary_path)
+    live.namespace["REGENERATE_SUMMARY"] = True
+    out = cell_output()
+    assert "neu erzeugt" in out
+    fresh = openpyxl.load_workbook(summary_path, data_only=True)["Übersicht"]
+    assert fresh.cell(row=2, column=13).value is None  # unbewertete Summary neu erzeugt
+    # Bewusst gesetzter Schalter ersetzt keine bewertete Summary.
+    book = openpyxl.load_workbook(summary_path)
+    book["Übersicht"].cell(row=2, column=13, value=5)
+    book.save(summary_path)
+    live.namespace["REGENERATE_SUMMARY"] = True
+    assert "bleibt unverändert" in cell_output()
+    assert openpyxl.load_workbook(summary_path, data_only=True)["Übersicht"].cell(row=2, column=13).value == 5
 
 
 def test_analyze_mode_reads_existing_experiment_without_api(monkeypatch, notebook_env):
@@ -356,6 +431,77 @@ LIVE_REPLACEMENTS = {
     "EXECUTE_LIVE = False": "EXECUTE_LIVE = True",
     "CONFIRM_ISOLATED_TUTOR = False": "CONFIRM_ISOLATED_TUTOR = True",
 }
+
+
+def _legacy_workbook_bytes(tmp_path: Path) -> bytes:
+    """Alte/defekte Mappe (I-01…I-04-Muster): Diagnose-Flag ohne Klammern, Leerzeichen in A6."""
+    workbook = openpyxl.Workbook()
+    workbook.remove(workbook.active)
+    overview = workbook.create_sheet("Übersicht")
+    overview.cell(row=1, column=2, value="Blatt")
+    overview.cell(row=1, column=3, value="Antwort")
+    overview.cell(row=1, column=4, value="Status")
+    answers = {"R01": "-2*x*sin(x^2+1)", "R02": "-sin(x^2+1)*2*x"}
+    statuses = {"R01": "Richtig", "R02": "Falsch"}
+    for index, name in enumerate(answers, start=2):
+        overview.cell(row=index, column=2, value=name)
+        overview.cell(row=index, column=3, value=answers[name])
+        overview.cell(row=index, column=4, value=statuses[name])
+    for name, answer in answers.items():
+        ws = workbook.create_sheet(name)
+        ws.cell(row=2, column=1, value=QUESTION)
+        ws.cell(row=2, column=2, value=answer)
+        if name == "R01":
+            ws.cell(row=2, column=3,
+                    value='"include_question_text": true,\n"include_student_answer": true,\n'
+                          '"include_diagnosis_code": true')
+        ws.cell(row=6, column=1, value="Hilfestufe " if name == "R02" else "Hilfestufe")
+        ws.cell(row=6, column=3, value="LLM Tutor Antwort")
+        ws.cell(row=6, column=4, value="Token (geschätzt)")
+        ws.cell(row=6, column=5, value="Bewertung (0-5)")
+        ws.cell(row=6, column=6, value="Grund")
+        for offset, level in enumerate(range(5)):
+            ws.cell(row=7 + offset, column=1, value=level)
+    import io
+
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def test_repair_cell_reports_and_repairs_legacy_workbook_before_resume(monkeypatch, notebook_env):
+    network = _Network()
+    monkeypatch.setattr(requests, "get", network.get)
+    monkeypatch.setattr(requests, "post", network.post)
+    live = _Runner(LIVE_REPLACEMENTS)
+    live.run_all()  # erstes Init: Ordnerkopie der Vorlage
+    experiment = notebook_env["runs"] / "manual" / "exp-demo-001"
+    workbook_path = experiment / "workbook.xlsx"
+    workbook_path.write_bytes(_legacy_workbook_bytes(notebook_env["tmp"]))
+
+    # Trockenlauf (REPAIR_WORKBOOK_WRITE=False aus den Demo-Defaults): nichts geändert.
+    live.run(live.find("EXPERIMENT_ID = "))
+    live.run(live.find("repair_workbook"))
+    book = openpyxl.load_workbook(workbook_path)
+    assert '"include_diagnosis_code": true' in str(book["R01"].cell(row=2, column=3).value)
+    book.close()
+
+    # Schreiben: Standardisierung + Spiegelformeln.
+    live.namespace["REPAIR_WORKBOOK_WRITE"] = True
+    live.run(live.find("repair_workbook"))
+    book = openpyxl.load_workbook(workbook_path)
+    assert book["R01"].cell(row=2, column=3).value == json.dumps(ex.STANDARD_CONTEXT, indent=2, ensure_ascii=False)
+    assert book["R02"].cell(row=6, column=1).value == "Hilfestufe"
+    assert book["R01"].cell(row=7, column=5).value == ex.MIRROR_FORMULA.format(column="M", row=2)
+    book.close()
+    assert len(list((experiment / "backups").glob("workbook.backup-*.xlsx"))) >= 1
+
+    # Resume (Identitätsprüfung) läuft jetzt durch.
+    live.run(live.find("init_experiment"))
+    manifest = ex.load_manifest(experiment)
+    assert manifest.selection.sheets == ["R01", "R02"]
+    assert hashlib.sha256(notebook_env["template"].read_bytes()).hexdigest() == \
+        hashlib.sha256(ex.DEFAULT_TEMPLATE.read_bytes()).hexdigest()  # Vorlage unberührt
 
 
 def _provider_fake(monkeypatch, calls):

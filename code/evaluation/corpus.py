@@ -84,7 +84,15 @@ def validate_public_configuration(value: dict) -> dict:
     for credential in evaluation_credentials():
         if credential in json.dumps(value["configuration"], ensure_ascii=False):
             raise CorpusError("Evaluation credentials cannot enter a public configuration snapshot")
-    return {"configuration": value["configuration"], "config_sha256": digest}
+    result = {"configuration": value["configuration"], "config_sha256": digest}
+    # Additiv, ohne den Hash zu veraendern: die Promptrevision ist beobachtbares
+    # Metadatum neben der Konfigurationsidentitaet (niemals Bestandteil des Hashs).
+    revision = value.get("prompt_revision")
+    if revision is not None:
+        if not isinstance(revision, str) or not revision.strip() or len(revision) > 100:
+            raise CorpusError("Invalid prompt_revision in public configuration snapshot")
+        result["prompt_revision"] = revision.strip()
+    return result
 
 
 def load_cases(path: Path) -> List[Case]:

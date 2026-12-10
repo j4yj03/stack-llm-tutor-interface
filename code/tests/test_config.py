@@ -106,6 +106,8 @@ def test_runtime_configuration_defaults(clean_configuration_environment):
     }
     assert {name: values[name] for name in expected} == expected
     assert values["HINT_LEVELS_PATH"] == config.BASE_DIR / "config" / "hint_levels.json"
+    assert values["TUTOR_PROMT_REVISION"] == "r1"
+    assert values["PROMPTS_PATH"] == config.BASE_DIR / "config" / "promts" / "prompts.json"
     assert values["TUTOR_STAGE0_CONTEXT_OPTIONS"] == config._parse_context_options(
         "question_text,student_answer,learning_goals,math_rules,chat_history"
     )
@@ -123,6 +125,11 @@ def test_runtime_configuration_defaults(clean_configuration_environment):
     ("TUTOR_RESPONSE_FORMAT", "json"),
     ("TUTOR_RULES_ID", " "),
     ("HINT_LEVELS_PATH", ""),
+    ("TUTOR_PROMPTS_PATH", ""),
+    ("TUTOR_PROMT_REVISION", ""),
+    ("TUTOR_PROMT_REVISION", "../r1"),
+    ("TUTOR_PROMT_REVISION", "r 1"),
+    ("TUTOR_PROMT_REVISION", "r" * 33),
     ("TUTOR_LLM_TEMPERATURE", "nan"),
     ("TUTOR_LLM_TEMPERATURE", "inf"),
     ("TUTOR_LLM_TEMPERATURE", "-0.1"),

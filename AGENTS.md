@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Last synchronized with the workspace implementation: 2026-12-09.
+Last synchronized with the workspace implementation: 2026-12-10.
 This describes the prototype, not a guarantee about deployment configuration.
 
 ## Purpose
@@ -98,6 +98,7 @@ stack-llm-tutor-interface/
 │   │   ├── chat_store.py
 │   │   ├── hint_policy.py
 │   │   ├── prompt_builder.py
+│   │   ├── prompt_texts.py
 │   │   ├── math_notation.py
 │   │   ├── task_loader.py
 │   │   ├── llm/
@@ -109,6 +110,7 @@ stack-llm-tutor-interface/
 │   │   ├── ollama_client.py
 │   │   └── templates/tutor_page.html
 │   ├── config/hint_levels.json
+│   ├── config/promts/prompts.json  # versioned prompt texts, parent key = revision
 │   ├── data/                       # SQLite, not committed
 │   ├── evaluation/
 │   │   ├── models.py
@@ -309,7 +311,8 @@ question does not disable it. This is UI guidance, not API idempotency or lockin
 The endpoint does not verify a durable failure state or consume a retry token;
 manually reposting it can generate another assistant response.
 
-The HTML debug area contains a hint-level selector for the current or a higher
+The HTML debug area shows the active `prompt_revision` next to the hint-level
+selector. The HTML debug area contains a hint-level selector for the current or a higher
 level. A successful generation commits the attempted level; failed next-hint
 generations leave the stored level unchanged. Lower levels are rejected.
 
@@ -336,8 +339,10 @@ JSON generation responses additionally expose `prompt_messages`,
 `requested_context_options` versus effective `context_options`,
 `baseline_hint_level`, `start_decision`,
 `start_prompt_messages`, `adaptation`, effective `hint_policy`, `configuration`,
-`config_sha256`, `policy_mode`, `stage`, `diagnosis_hypothesis` and logical
-`llm_operations`. Level 0 is `stage="diagnostic"`; positive levels are `hint`.
+`config_sha256`, `policy_mode`, `prompt_revision`, `stage`,
+`diagnosis_hypothesis` and logical `llm_operations`. `prompt_revision` is
+observable metadata outside `configuration`/`config_sha256`; `/health` and the
+protected config route report it too. Level 0 is `stage="diagnostic"`; positive levels are `hint`.
 Logical operations are not provider attempt counts or token usage.
 Individual selection records its effective flags as `start_decision.context_options`.
 This debug view is for development, not an authenticated production feature or
@@ -444,6 +449,7 @@ Runtime controls and defaults (full reference: `code/config/README.md`):
 | `TUTOR_ADAPTIVE_STEP`, `TUTOR_ADAPTIVE_MAX_LEVEL` | `1`, active maximum; positive integer step, ceiling within range |
 | `TUTOR_ADAPTIVE_CONFUSION_PHRASES` | `ich verstehe nicht,keine ahnung,ich weiss nicht,no idea`; comma/semicolon list |
 | `HINT_LEVELS_PATH`, `TUTOR_HINT_POLICY_JSON` | `config/hint_levels.json`, empty; relative file paths use `BASE_DIR`, JSON overrides existing levels |
+| `TUTOR_PROMPTS_PATH`, `TUTOR_PROMT_REVISION` | `config/promts/prompts.json`, `r1`; relative paths use `BASE_DIR`; revision is the parent key, 1-32 chars `[A-Za-z0-9_.-]`, unknown revision fails startup; metadata only, never part of `config_sha256` |
 | `EVALUATION_API_ENABLED` | False; enabling without an evaluation credential fails startup |
 | `EVALUATION_JUDGE_LLM` | Empty; must be explicitly configured and allowed before judge use |
 | `EVALUATION_LLM_BASE_URL`, `EVALUATION_LLM_API_KEY` | Empty; optional separate evaluation API for cost distribution, empty = tutor endpoint/key; `EVALUATION_LLM_API_KEY` (else `TUTOR_LLM_API_KEY`) is also the protected evaluation auth secret; the snapshot exposes only a `judge_base_url_configured` flag, never the URL |
@@ -506,7 +512,8 @@ success; user questions may already be stored on failure. Baseline never advance
 default (404). Migration (judge consolidation, 2026-12-09): the former
 `POST /api/evaluation/manual-judge` route was merged into
 `POST /api/evaluation/judge` — one request model with the required field
-`rubric` ("judge-rubric-1.0-v2" or "manual-judge-1.1"), one prompt builder in
+`rubric` ("judge-rubric-1.0-v2" or the revision-derived manual-scale ID
+`manual-judge-<TUTOR_PROMT_REVISION>`), one prompt builder in
 `app/prompt_builder.py` and one response shape per rubric; the old route is
 gone (404). Rubric-ID strings, the `manual_judge_rule_id` config key and the
 `manual_judgement` response key are unchanged identities. Enabled
@@ -519,7 +526,7 @@ prototype, not for networked deployments. The same guard
 protects JSON follow-up simulation fields (`simulation_elapsed_seconds` finite
 `0..86400`, optional `confusion_signal`). Ordinary tutor/debug routes remain
 unauthenticated; evaluation auth is not complete production access control.
-The config route also reports `manual_judge_rule_id`.
+The config route also reports `manual_judge_rule_id` (now revision-derived, `manual-judge-<TUTOR_PROMT_REVISION>`) and `prompt_revision`.
 
 The optional judge calls its LLM through `EVALUATION_LLM_BASE_URL`/
 `EVALUATION_LLM_API_KEY` when configured (empty = the configured tutor
@@ -542,7 +549,7 @@ alias different from every saved generator alias; alias difference is not proof
 of independent weights. Keep human and judge ratings/artifacts separate.
 
 The same route serves the clearly labeled manual-scale rubric
-(`rubric="manual-judge-1.1"`; the 1.0 logs cover the intermediate 2026-12-08
+(`rubric="manual-judge-<REVISION>"`; the 1.0/1.1 logs cover earlier
 morning rubric, the current text is the explicit rule scale) for the manual
 review workbook: same auth and judge-model gating, but the output is exactly
 `{"bewertung": 0..5, "begruendung": string}` per the manual round convention
@@ -719,9 +726,40 @@ record effective values and preserve both reference permissions, even in general
 
 ---
 
+### `app/prompt_texts.py`
+
+Loads the versioned prompt texts from a single JSON file (`PROMPTS_PATH`,
+default `config/promts/prompts.json`). The top-level key is the revision
+selected by `TUTOR_PROMT_REVISION` (default `r1`); a revision supplies every
+tutor text block, rule list and the twelve user-section titles plus both judge
+rubric texts. Missing, empty, duplicated or unknown entries and unknown
+revisions prevent startup.
+
+Texts are literal data with named placeholders, never templates or Python
+expressions: only `{hint_level}`, `{level_name}`, `{level_goal}`,
+`{level_may_include}`, `{level_must_not_include}` (role) and `{max_words}`
+(word-limit rule) are substituted by plain replacement; any other `{name}`
+occurrence fails fast, while literal JSON braces stay data.
+
+The revision is deliberately **not** part of `configuration`/`config_sha256`.
+It is observable metadata in `/health`, tutor JSON responses,
+`/api/evaluation/config` and judge responses, in the experiment manifest, in
+`Übersicht!A1` of a manual workbook and in the Markdown reports; clients must
+check it separately, because a text change does not move the configuration
+hash. The manual-scale rubric ID is derived from the revision
+(`manual-judge-<TUTOR_PROMT_REVISION>`, default `manual-judge-r1`), so the ID
+documents which rubric wording was used; older logs with `manual-judge-1.1`
+(and the intermediate 1.0 logs) remain historical and are never relabeled.
+`judge-rubric-1.0-v2` remains stable protocol-2 identity. A revision is a
+configured condition, not evidence of better prompts.
+
+---
+
 ### `app/prompt_builder.py`
 
-`PromptBuilder` creates role-based messages for the LLM.
+`PromptBuilder` creates role-based messages for the LLM. The wording itself
+lives in the active prompt revision (`app/prompt_texts.py`); this module keeps
+selection, ordering, untrusted-input isolation and the double solution guard.
 
 Output format:
 
@@ -1024,7 +1062,7 @@ chats on the server, so use an isolated Tutor instance with its own database.
 |---|---|
 | `models.py` | Strict Pydantic 2 models for cases, profiles, experiments; unknown fields rejected |
 | `corpus.py` | Loading, duplicate/reference checks, profile eligibility, request payloads |
-| `runner.py` | Deterministic session/turn plan, condition/config hashes, journal, weighted budget, live gate, resume |
+| `runner.py` | Deterministic session/turn plan, condition/config hashes, journal, weighted budget, live gate, resume; observes and pins the observed `prompt_revision` (health, per-response drift = `configuration_mismatch`, resume forbidden on change; missing stays unknown) |
 | `server_config.py` | Explicit protected config-GET gate (`fetch_server_configuration`), offline validated public snapshot loading (`load_expected_configuration`); credential echo rejected |
 | `prompt_preview.py` | Local pre-request prompt preview (double reference guard applies; not an observed server prompt) and `read_jsonl` helper |
 | `checks.py` | Actual prompt/option checks, word limits, level mentions, limited disclosure detection |
@@ -1032,9 +1070,9 @@ chats on the server, so use an isolated Tutor instance with its own database.
 | `task_cases.py` | Offline case derivation from explicit authored task examples, never STACK/PRT evidence |
 | `real_cases.py` | Offline import of real authorized exam attempts (response_origin `real_attempt`, actual STACK scores, reference stays `pending`; hypotheses live only in `evaluation_only`/display artifacts, never in tutor payloads) |
 | `judge_export.py` | Offline XLSX review-workbook generator in the AZ layout, observed context/system prompt copied from a template workbook, CAS notation from the export; level-row headers B "Hilfestufen Promt", C "LLM Tutor Antwort", D "Token (geschätzt)", E/F ratings; adds per-sheet model-identity headers E1/E2 (tutor `TUTOR_LLM_MODEL`), the system-prompt title D1 "Tutor LLM Systempromt" plus the uniform titles F1 "Judge LLM", G1 "Judge LLM Systempromt", H1 "Judge LLM Userpromt"; the judge alias (F2) is deliberately NOT written at build time — it belongs per sheet to the judge run; legacy titles ("Evaluations LLM", "Evaluations Systempromt", "Judge Systempromt", "Judge Userpromt") are renamed on the next run |
-| `judge_experiment.py` | Konsolidiertes manuelles Experiment (`experiment.ipynb`): Summary-Fragebogen (`extract_summary`), `import_summary_ratings` (M/N aus der Summary in die Übersicht, Konflikte explizit), `apply_human_mirror_formulas` (E7/F7 = `=Übersicht!M<n>`/`N<n>`, Literale wandern nach M/N), `EXPERIMENT_ID`-Ordner `runs/manual/<ID>/` mit Kopie der Vorlage (`workbook.xlsx`, Vorlage nie beschrieben), Manifest `experiment.json` (`manual-experiment-1`, Identitäts- und Konfigurationsdrift-Prüfung), strikte Standardkontext-/Konsistenzprüfung, `normalize_template` (Trockenlauf, Schreiben nur ausdrücklich), Tutor-Runde über injizierbaren Transport (429/Transport/3 Fehler in Folge brechen ab; E2 nur bei gleichem Modell; `tutor_responses.jsonl`; ein Backup je Sitzung), Provider-Abgleich mit zwei separat steuerbaren Schaltern direkt nach Tutor- bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`, `TRANSFER_PROVIDER_USAGE_JUDGE`); der Tutor-Abgleich überschreibt Spalte D mit gemessenen Tokens und EUR (nur bei passendem Antworthash), der Judge-Abgleich schreibt nur CSV (`provider_usage_log.csv`); Fehler brechen den Batch nicht ab, Judge-Wrapper, Ergebnistabellen (Human und Judge getrennt, fehlende Werte als NaN). Keine direkten Provider-Aufrufe, kein `app.main`, keine Datenbank. |
-| `judge.py` | Merged judge module (2026-12-09): rubric-1.0 preparation/execution/summaries (protocol-2) plus the manual-scale 0-5 flow (`run_judge`, `read_judge_targets`, `build_judge_payload`), one shared transport and `JudgeError`/`JudgeRunError`. Manual-scale detail: rating of the review workbook through the protected `/api/evaluation/judge` route with `rubric="manual-judge-1.1"`; offline plan/headers only, live gated by `--execute-live` and the client token; requires the manual-scale rubric from the server and enforces a judge alias different from the sheet's saved "Tutor LLM" alias (E2; fail-fast preflight and `alias_conflict` log record on the observed response alias); ensures the tutor/titles headers idempotently, writes the judge alias (F2 "Judge LLM") PER SHEET from the observed response (one workbook may contain several judge models); writes the judge system prompt to G2 and the user part of the judge prompt to H2 (first rated row, filled H2 stays) and records `server_detail` for HTTP errors; the former per-row prompt column I ("LLM Promt") is removed from legacy workbooks on the next run; rating headers G6/H6 are "Judge LLM Bewertung"/"Judge LLM Begründung" (legacy titles renamed on the next run) |
-| `extract_summary.py` | Offline extraction of the computed values (no formulas, `data_only=True`) from the `Übersicht` sheet of a review workbook into `<workbook>_summary.xlsx`; when no cached formula result exists (openpyxl-written experiment workbooks), the J–R `INDIRECT` chains are resolved against the Rxx sheets (single values keep their type, `&` chains join as text); unresolvable formulas (e.g. AVG without cache, empty attempt sheets) stay empty and are reported, never guessed; keeps basic formatting and column widths; used for the blinded human re-rating of the real round, where the judge columns are hidden with white font (white font survives the copy); Windows helper `docs/eval/manuell_erstantworten/extract_summary.bat`; the experiment notebook writes the summary to `derived/workbook_summary.xlsx` (cell 10.1); the `Übersicht` columns J–R themselves are user-managed `INDIRECT` formulas referencing the Rxx sheets and are never written by code |
+| `judge_experiment.py` | Konsolidiertes manuelles Experiment (`experiment.ipynb`): Summary-Fragebogen (`extract_summary`), `import_summary_ratings` (M/N aus der Summary in die Übersicht, Konflikte explizit), `apply_human_mirror_formulas` (E7/F7 = `=Übersicht!M<n>`/`N<n>`, Literale wandern nach M/N), `EXPERIMENT_ID`-Ordner `runs/manual/<ID>/` mit Kopie der Vorlage (`workbook.xlsx`, Vorlage nie beschrieben), Manifest `experiment.json` (`manual-experiment-1`, Identitäts- und Konfigurationsdrift-Prüfung), strikte Standardkontext-/Konsistenzprüfung, `normalize_template` (Trockenlauf, Schreiben nur ausdrücklich), `repair_workbook` (alte/defekte Experimentmappen auf den Standard bringen: C2/A6/leere A2 + E7/F7-Spiegelformeln; Trockenlauf, Schreiben nur ausdrücklich; das Original einer historischen Mappe bleibt unangetastet), Tutor-Runde über injizierbaren Transport (429/Transport/3 Fehler in Folge brechen ab; E2 nur bei gleichem Modell; `tutor_responses.jsonl`; ein Backup je Sitzung), Provider-Abgleich mit zwei separat steuerbaren Schaltern direkt nach Tutor- bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`, `TRANSFER_PROVIDER_USAGE_JUDGE`); der Tutor-Abgleich überschreibt Spalte D mit gemessenen Tokens und EUR (nur bei passendem Antworthash), der Judge-Abgleich schreibt nur CSV (`provider_usage_log.csv`); die Zuordnung vergleicht nach kleinster Abweichung zur Empfangszeit (der Versuchsstempel des Providers liegt beobachtet ~0,3 s nach der Empfangszeit, die frühere Intervallmitte verschob die Paarbildung bei kurzen Anfragen auf die Nachbarzeile) und akzeptiert vom Alias abweichende Providernamen nur über die explizite Liste `PROVIDER_MODEL_ALIASES` (Umgebung/`code/.env`, Paare `Alias=ProviderModell`; Berichtstatus `alias`, Zähler `modell_alias`); der bedeutungslose Ollama-Standardtag `:latest` wird vor dem Modellvergleich beidseitig entfernt (bedeutungsvolle Tags wie `qwen3.6:27b` bleiben unterscheidbar), sonst bleibt abweichend benannt `nicht_zugeordnet`; `summary_has_human_ratings` zählt nur Übersichtzeilen mit Blattnamen in Spalte B als bewertet (AVG-/Summenzeilen nie); Fehler brechen den Batch nicht ab, Judge-Wrapper, Ergebnistabellen (Human und Judge getrennt, fehlende Werte als NaN). Beobachtete Promptrevision (`prompt_revision` aus `/health` und jeder Antwort) in `experiment.json` (`observed.prompt_revision`), in `Übersicht!A1` der Mappe (die Nummernspalte braucht keinen Titel; die Summary erbt die Zelle) und als Spalte in `load_results`; abweichende Revision bricht Preflight bzw. Batch ab (`prompt_revision_drift`), fehlende bleibt unbekannt. Markdownberichte `write_markdown_report` (`derived/auswertung.md`, nur Ergebnisse) und `write_overall_report` (`runs/manual/Gesamtauswertung.md`, mehrere Tabellen, je Promptrevision ein Kapitel, nicht lesbare Experimente werden gemeldet). Keine direkten Provider-Aufrufe, kein `app.main`, keine Datenbank. |
+| `judge.py` | Merged judge module (2026-12-09): rubric-1.0 preparation/execution/summaries (protocol-2) plus the manual-scale 0-5 flow (`run_judge`, `read_judge_targets`, `build_judge_payload`), one shared transport and `JudgeError`/`JudgeRunError`. The evaluation package stays free of app imports; the manual-scale rubric ID (`manual-judge-<REVISION>`) is read from the observed server configuration, never guessed. Manual-scale detail: rating of the review workbook through the protected `/api/evaluation/judge` route with the server's `manual_judge_rule_id`; offline plan/headers only, live gated by `--execute-live` and the client token; requires the manual-scale rubric from the server and enforces a judge alias different from the sheet's saved "Tutor LLM" alias (E2; fail-fast preflight and `alias_conflict` log record on the observed response alias); ensures the tutor/titles headers idempotently, writes the judge alias (F2 "Judge LLM") PER SHEET from the observed response (one workbook may contain several judge models); writes the judge system prompt to G2 and the user part of the judge prompt to H2 (first rated row, filled H2 stays) and records `server_detail` for HTTP errors; the former per-row prompt column I ("LLM Promt") is removed from legacy workbooks on the next run; rating headers G6/H6 are "Judge LLM Bewertung"/"Judge LLM Begründung" (legacy titles renamed on the next run) |
+| `extract_summary.py` | Offline extraction of the computed values (no formulas, `data_only=True`) from the `Übersicht` sheet of a review workbook into `<workbook>_summary.xlsx`; when no cached formula result exists (openpyxl-written experiment workbooks), the J–R `INDIRECT` chains are resolved against the Rxx sheets (single values keep their type, `&` chains join as text); Excel may store the same formula as an `ArrayFormula` object (`Ctrl+Shift+Enter`); those are resolved via their `.text` when no cache exists, so an openpyxl-resaved workbook keeps its Übersicht columns J–R; unresolvable formulas (e.g. AVG without cache, empty attempt sheets) stay empty and are reported, never guessed; keeps basic formatting and column widths; used for the blinded human re-rating of the real round, where the judge columns are hidden with white font (white font survives the copy); Windows helper `docs/eval/manuell_erstantworten/extract_summary.bat`; the experiment notebook writes the summary to `derived/workbook_summary.xlsx` (cell 10.1); the `Übersicht` columns J–R themselves are user-managed `INDIRECT` formulas referencing the Rxx sheets and are never written by code; cell `A1` carries the observed prompt revision and is copied unchanged (also reported as `prompt_revision`, the legacy header `#` means unknown) |
 | `__main__.py` | CLI: `cases-from-tasks`, `cases-from-export`, `judge-export`, `judge`, `validate`, `plan`, `run`, `check`, `review-export`, `review-import`, `report`; no judge subcommands |
 
 #### Cases and research readiness
@@ -1170,7 +1208,9 @@ and Tutor URL.
 Since the summary-questionnaire decision (F10/F11, plan 0a), the manual flow
 is split across two notebooks: `experiment.ipynb` ends with the
 questionnaire summary (cell 7.1; it never overwrites a summary that carries
-human ratings, and regenerates an unrated one when the workbook is newer),
+human ratings — only Übersicht rows with a sheet name in column B count as rated,
+AVG/summary rows do not — and regenerates an unrated one when the workbook is
+newer or `REGENERATE_SUMMARY=True` is set explicitly),
 while `auswertung.ipynb` covers everything from phase 3 onward — the human
 rates only the summary (M/N), the optional transfer imports M/N into the
 workbook Übersicht (mirrored by the E7/F7 formulas), results/summaries are
@@ -1178,7 +1218,13 @@ read fresh via `judge_experiment.load_results`/`summarize_results`, exports
 write `derived/results_long.csv`, `summary_*.csv` and optional
 `auswertung_*.csv`, and the analysis compares human ratings against each
 judge model separately (exactly one tutor LLM per experiment; matplotlib
-plots, no seaborn dependency).
+plots, no seaborn dependency). Its export step (11) additionally writes two
+code-free Markdown reports: the complete evaluation of the experiment to
+`derived/auswertung.md` and a summary of all experiments to
+`runs/manual/Gesamtauswertung.md`, with several tables and one chapter per
+observed `TUTOR_PROMT_REVISION`. Both summarize only stored values; runs
+without an observed revision stay in the chapter `unbekannt` and missing
+values stay `–`.
 
 `CONDITION_ID`, `LEVEL_MODE=direct|server_start`, `USE_SERVER_CONTEXT`,
 `INTERACTION_SCRIPT`, expected configuration and both opt-ins are recorded
@@ -1510,6 +1556,7 @@ tests/
 ├── test_runtime_config.py
 ├── test_hint_policy.py
 ├── test_prompt_builder.py
+├── test_prompt_texts.py
 ├── test_solution_disclosure.py
 ├── test_chat_store.py
 ├── test_task_loader.py
@@ -1611,9 +1658,18 @@ testing the full notebook workflow. These tests must remain entirely offline:
 - Manual-scale judge: separate 0-5 rubric identity, hint-hash/stage validation,
   required reason, auth/model gating, client writes only empty LLM columns
   unless overwritten, rate-limit abort, no research-metric contamination
+- Prompt revision: shipped `r1` loads, missing/unknown keys, placeholders and
+  unknown revisions fail fast, another revision changes tutor and judge text,
+  the revision is observable metadata and does not move `config_sha256`
+- Manual experiment: observed revision in `Übersicht!A1`, manifest and results,
+  drift aborts preflight/batch, unknown stays unknown, Markdown reports contain
+  results without code and group experiments per revision
 - Runner: explicit live gate, attempt journal before dispatch, known failures,
   ambiguity blocking retries, 4/2 weighted budget reconstruction across generator/
   judge journals, remote configuration drift, blocked dependent turns and no failed-message replay
+- Prompt revision in protocol-2: observed/pinned revision blocks resume drift,
+  response drift counts as `configuration_mismatch`; report/ausgaben carry the
+  revision, the review packet stays blind while `review_mapping.json` records it
 - Checks: no false pass on missing prompts/no positive solution match, correct
   answers within student input, double permissions, safe symbolic-parser bounds
 - Ratings/report: neutral references, UTF-8 BOM and header validation,
@@ -1959,6 +2015,7 @@ Avoid persisting personal student data for reproducibility.
 15. An optional judge is an uncertain model rating, not calibrated human expertise or symbolic verification; distinct aliases do not prove independent weights
 16. The manual-judge rubric's fixed level cap ("Endloesung oder vollstaendiger Rechenweg auf Stufe 0-3 fuehrt zu maximal 1") was misapplied to level-4 hints by a same-model qwen3.8-27b judge pass (8 of 31 level-4 rows rated 1 on 2026-12-07, two with a Begruendung that concluded 4/5 but emitted 1); a distinct glm-5.3-flash judge pass showed no such pattern. The manual-judge route does not enforce judge-alias difference from the saved generator alias (unlike the rubric-1.0 tooling); see `docs/diagnose_judge_rubrik_und_provider_abgleich_2026-12-07.md`. On 2026-12-08 the rubric was sharpened into an explicit rule scale (rules correspond to the scale points 0-5; the rating is the level of the lowest applicable rule, so each rule not fully fulfilled costs at least one point) and the level cap now states explicitly that a complete derivation incl. final answer is level-appropriate on level 4; since the same day the manual-judge client enforces a judge alias different from the sheet's saved generator alias (E2; fail-fast before dispatch and an `alias_conflict` log record with no written rating on the observed response alias — the route itself still cannot know the generator alias), and the rubric id is now `manual-judge-1.1` (the `manual-judge-1.0` logs cover the intermediate 2026-12-08 morning rubric; do not mix the two rating generations). Workbook titles were renamed ("Evaluations LLM" -> "Judge LLM", "Evaluations Systempromt" -> "Judge Systempromt") and the judge alias is now written per sheet only; findings, the anchor-to-rule derivation probe against the AZ human table and open points are documented in `docs/diagnose_manual_judge_regeln_provider_api_2026-12-08.md`. On 2026-12-08 the workbook headers were further disambiguated ("LLM Systempromt" -> "Tutor LLM Systempromt", "LLM Bewertung"/"LLM Begründung" -> "Judge LLM Bewertung"/"Judge LLM Begründung", "Judge Systempromt"/"Judge Userpromt" -> "Judge LLM Systempromt"/"Judge LLM Userpromt"); the former complete-prompt column I ("LLM Promt") is no longer written and is removed from legacy workbooks, and the provider transfer writes measured tokens only into rows that actually hold a tutor answer in column C (27 stale values without answers were cleared from `real_klausur_erstantworten.xlsx`); findings, evidence and open points are documented in `docs/diagnose_provider_abgleich_und_evaluation_endpoint_2026-12-08.md`
 17. On 2026-12-08 the separate evaluation tokens were removed: the protected evaluation routes authenticate with `EVALUATION_LLM_API_KEY` (otherwise `TUTOR_LLM_API_KEY`, the same fallback the judge uses); reusing the provider key as the auth secret is acceptable only for the local prototype. The same session fixed the Anthropic OpenAI-compatibility path: `response_format` must be `json_schema` with `strict: true` (json_object yields HTTP 400), so `LLMClient.chat` now takes `json_schema` and the judge routes send strict-compatible output schemas; a named `response_format` rejection still degrades to the single fallback retry (prompt JSON + fence stripping + strict Pydantic validation). The committed testbench carried live-work values (MODE='live', EXECUTE_LIVE=True, JUDGE_RUN_ID='judge-live-002') and outputs, breaking 19 offline notebook tests at HEAD; demo defaults and output-free notebooks were restored. Live schema acceptance against Anthropic and SAIA json_schema support remain unverified; on 2026-12-08 Anthropic additionally rejected the judge request's `temperature` for the selected model ("`temperature` is deprecated for this model", HTTP 400), so that same single fallback retry now also omits provider-named optional fields such as `temperature` (the generation then uses the provider default). The same session added a native Anthropic Messages client (`app/llm/anthropic.py`, mode `anthropic`, judge protocol override `EVALUATION_LLM_API_MODE`, empty = `TUTOR_LLM_API_MODE`): `POST /v1/messages` with `x-api-key`/`anthropic-version`, top-level `system`, no temperature parameter and `output_config.format` for schemas — a judge call against Anthropic then costs one request instead of the shim's 400 + retry + retry delay. Findings, cost implications and open points are documented in `docs/diagnose_evaluation_credential_und_anthropic_json_schema_2026-12-08.md`
+18. Prompt texts moved into the versioned file `code/config/promts/prompts.json` (2026-12-10, `TUTOR_PROMT_REVISION`, default `r1` word-identical to the previous literals). The revision is metadata only: it does **not** enter `configuration`/`config_sha256`, so two runs with the same hash can still use different prompt wording; clients must compare `prompt_revision` separately (`/health`, tutor responses, `/api/evaluation/config`, `experiment.json`, `Übersicht!A1`, Markdown reports). The manual-scale rubric ID is now revision-derived (`manual-judge-<REVISION>`); logs with `manual-judge-1.1`/`manual-judge-1.0` remain historical and are never relabeled, while `judge-rubric-1.0-v2` stays fixed. Historic experiments and workbooks carry no revision; they stay `unbekannt` and are never backfilled. Whether a revision improves hint quality is an open empirical question, not established by this tooling. Findings, design decisions and open points are documented in `docs/diagnose_prompt_revision_und_markdown_berichte_2026-12-10.md`. Same session: the protocol-2 Runner observes and pins `prompt_revision` (health preflight, per-response drift = `configuration_mismatch`, resume forbidden on change), `report.py` carries the revision in `summary.csv`/`report.md`/paired comparisons/`ausgaben.csv` (review packet stays blind; only `review_mapping.json` records it), checks record the revision in the `response_identity` evidence, the manual-scale judge log and `judgements.jsonl` carry the observed revision, the tutor-page debug area shows it, and the experiment notebook displays it in the preflight and judge summary.
 
 ---
 

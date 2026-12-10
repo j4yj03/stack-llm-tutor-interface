@@ -16,16 +16,28 @@ Eine `EXPERIMENT_ID` = ein Experimentordner
 flowchart LR
     V["vorlage_neue_runde.xlsx<br/>(unveraendert)"] -->|Kopie| W["workbook.xlsx je EXPERIMENT_ID"]
     W -->|Phase 1: Tutor, POST /api/tutor/start| W
-    W -->|Phase 2: Judge, /api/evaluation/judge (manual-judge-1.1): Spalten G/H| W
+    W -->|Phase 2: Judge, /api/evaluation/judge (manual-judge-<REVISION>): Spalten G/H| W
     W -->|experiment.ipynb Zelle 7.1| S["workbook_summary.xlsx<br/>(Fragebogen)"]
     S -->|auswertung.ipynb: Mensch bewertet M/N| S
     S -->|Transfer: M/N in Übersicht (Spiegel E7/F7)| W
     W -->|auswertung.ipynb: Ergebnisse, Export, Kennzahlen, Plots| R["derived/*.csv"]
+    R -->|auswertung.ipynb Schritt 11| M["derived/auswertung.md"]
+    R -->|auswertung.ipynb Schritt 11| G["../Gesamtauswertung.md<br/>(runs/manual/, Kapitel je TUTOR_PROMT_REVISION)"]
 ```
+
+Schritt 11 der `auswertung.ipynb` schreibt zusaetzlich zu den CSV zwei
+Markdown-Berichte ohne Code: `derived/auswertung.md` (vollstaendige Auswertung
+des Experiments, beginnend mit der beobachteten Promptrevision) und
+`runs/manual/Gesamtauswertung.md` (Zusammenfassung aller Experimente, mehrere
+Tabellen, je `TUTOR_PROMT_REVISION` ein Kapitel). Beide fassen nur gespeicherte
+Werte zusammen; Experimente ohne beobachtete Revision stehen im Kapitel
+„unbekannt“, fehlende Werte bleiben „–“. Die Revision steht ausserdem in
+`Uebersicht!A1` der Mappe (die Nummernspalte braucht keinen Titel) und wird
+beim Erzeugen der `workbook_summary.xlsx` mitkopiert.
 
 | Notebook | Aufgabe | Modi |
 |---|---|---|
-| [`experiment.ipynb`](experiment.ipynb) | **Konsolidiertes Experiment (Teil A):** `EXPERIMENT_ID` steuert Vorlagenkopie, Tutor-Runde (`POST /api/tutor/start`, sequentiell, 429/Transportfehler brechen ab), Judge-Runde (`judge` mit `rubric="manual-judge-1.1"`, Judge-Alias ≠ Tutor-Alias), Summary als Fragebogen (M/N) mit Import in die Übersicht (Spiegel E7/F7), Ergebnistabellen (Human und Judge getrennt) und CSV-Export. Optionaler Provider-Abgleich direkt nach dem Tutor-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`) bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_JUDGE`), je separat abschaltbar. Standard `MODE='demo'`: kein Netz, keine Dateien. Live nur mit `MODE='live'`, `EXECUTE_LIVE=True` und `CONFIRM_ISOLATED_TUTOR=True`. Keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (dafür Bibliothek/CLI). |
+| [`experiment.ipynb`](experiment.ipynb) | **Konsolidiertes Experiment (Teil A):** `EXPERIMENT_ID` steuert Vorlagenkopie, Reparatur-Zelle für importierte alte/defekte Mappen (`REPAIR_WORKBOOK_WRITE`, Trockenlauf im Standard), Tutor-Runde (`POST /api/tutor/start`, sequentiell, 429/Transportfehler brechen ab), Judge-Runde (`judge` mit der revisionsabhaengigen Regel `manual-judge-<TUTOR_PROMT_REVISION>`, Judge-Alias ≠ Tutor-Alias), Summary als Fragebogen (M/N) mit Import in die Übersicht (Spiegel E7/F7; Regenerierung unbewerteter Summaries bei neuerer Mappe oder `REGENERATE_SUMMARY=True`), Ergebnistabellen (Human und Judge getrennt) und CSV-Export. Optionaler Provider-Abgleich direkt nach dem Tutor-Batch (`TRANSFER_PROVIDER_USAGE_TUTOR`) bzw. Judge-Batch (`TRANSFER_PROVIDER_USAGE_JUDGE`), je separat abschaltbar. Standard `MODE='demo'`: kein Netz, keine Dateien. Live nur mit `MODE='live'`, `EXECUTE_LIVE=True` und `CONFIRM_ISOLATED_TUTOR=True`. Keine Bedingungsmatrix, kein `rubric-1.0`, kein `compare_runs` (dafür Bibliothek/CLI). |
 | [`auswertung.ipynb`](auswertung.ipynb) | **Historischer** Offline-Artefaktleser (CWD-relativ, eigene Aggregationen). Für belastbare Bedingungs-/Modellmetriken die CLI `report.py` verwenden (Known Issue 13). E6 (2026-12-09, Nutzerentscheidung): bewusst **behalten**; geplant ist der Einbau einer Auswertung der `derived/*.csv` mit seaborn/matplotlib — bis dahin sind seine Tabellen keine aktuellen Bedingungsreports. |
 
 Die Tutor-/Judge-Logik liegt in `evaluation/judge_experiment.py`

@@ -344,8 +344,12 @@ oder oeffentlichen Konfigurationssnapshots. Die echte lokale `.env` wird weder
 zur Dokumentationspruefung ausgelesen noch protokolliert.
 Der Snapshot kann vor Planung als `expected_config` an
 `create_run` uebergeben werden; `expected_config_sha256` pinnt die erwartete
-Deploymentbedingung. Generierung beginnt ausschliesslich mit ausdruecklicher
-Live-Freigabe (`--execute-live` bzw. `execute_live=True`).
+Deploymentbedingung. Die Promptrevision (`TUTOR_PROMT_REVISION`) steckt
+bewusst nicht im Hash; sie wird als `prompt_revision` mitgefuehrt, beobachtet
+und gepinnt (Health-Preflight, je Antwort Drift = `configuration_mismatch`,
+Resume bei Wechsel untersagt). Die Rubrik-ID der manuellen Skala folgt der
+Revision (`manual-judge-<REVISION>`). Generierung beginnt ausschliesslich mit
+ausdruecklicher Live-Freigabe (`--execute-live` bzw. `execute_live=True`).
 
 Die integrierte App verwendet die beim Start geladene aktive Policy fuer
 Generierung, `/health` und den geschuetzten Konfigurations-GET. Aenderungen an

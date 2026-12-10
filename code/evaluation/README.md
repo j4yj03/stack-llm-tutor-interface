@@ -57,7 +57,7 @@ Zweitmodellratings bleiben getrennt. Konzept:
 | `task_cases.py` | Offlineableitung authored Taskbeispiele; niemals STACK-/PRT-Verifizierung |
 | `real_cases.py` | Reale Klausurversuche aus authorisiertem Export erfassen (offline); Provenance `real_attempt`, Referenz bleibt `pending` bis unabhängiger Audit |
 | `judge_export.py` | Manuelle Bewertungsarbogen (XLSX) im AZ-Layout aus einem Realkorpus erzeugen; beobachteter Kontext/Systemprompt aus der Template-Mappe |
-| `judge.py` | Zusammengeführtes Judge-Modul: Offline-Judgeplanung, eigener Live-Gate, getrennte Modellratings und optionale Human-Abweichungsvergleiche (rubric-1.0) **plus** die manuelle Skala (0-5 + Begründung) über die geschützte Route `judge` mit `rubric="manual-judge-1.1"`; ein Transport, `JudgeError`/`JudgeRunError` |
+| `judge.py` | Zusammengeführtes Judge-Modul: Offline-Judgeplanung, eigener Live-Gate, getrennte Modellratings und optionale Human-Abweichungsvergleiche (rubric-1.0) **plus** die manuelle Skala (0-5 + Begründung) über die geschützte Route `judge` mit der revisionsabhaengigen Regel `manual-judge-<TUTOR_PROMT_REVISION>` (aus der beobachteten Serverkonfiguration, nie geraten); ein Transport, `JudgeError`/`JudgeRunError` |
 | `__main__.py` | CLI: cases-from-tasks/cases-from-export/judge-export/judge/validate/plan/run/check/review-export/review-import/report |
 | `rubric.md` | Bewertungsraster (rubric-1.0) mit Skalenankern |
 | `data/` | Profile und aelterer Fixture-Korpus; optional spaeter `cases_research.jsonl` fuer verifizierte externe Bewertung |
@@ -516,16 +516,36 @@ wurden entsprechend angepasst (Stufenzeilen 8-11 bleiben direkte Eingaben).
   (`C2` = Standardkontext, `A6` = `Hilfestufe`). Die Notebook-Zelle „Vorlage prüfen“ zeigt den
   Trockenlauf-Diff. Geschrieben wird nur mit `NORMALIZE_TEMPLATE_WRITE=True` in einem Live-Lauf,
   mit einmaligem Backup.
+- **Alte/defekte Mappen importieren und reparieren (Zelle 3.1, `repair_workbook`):** Historische
+  Mappen tragen die Befunde I-01…I-04 (Kontextflags `C2` mit Diagnose-/Klammer-Inkonsistenz,
+  exp-Aufgabentext auf R17/R18, Leerzeichen in `A6`) und fehlen in den E7/F7-Spiegelformeln
+  (F10). Die Reparatur-Zelle bringt eine solche **Kopie im Experimentordner** auf den Standard:
+  Kontextflags, Hilfestufen-Kopf, Aufgabentext leerer Versuchsblätter und E7/F7-Spiegelformeln;
+  Konsistenzbefunde (Antworten, STACK-Status) werden gemeldet, aber nicht automatisch geändert.
+  Ohne Schalter Trockenlauf; geschrieben wird nur mit `REPAIR_WORKBOOK_WRITE=True` im Live-Lauf.
+  Ablauf für den Import: Init-Zelle ausführen (Kopie der Vorlage), dann
+  `runs/manual/<ID>/workbook.xlsx` durch die alte Mappe ersetzen, dann die Reparatur-Zelle,
+  dann die Init-Zelle erneut (Resume mit Identitätsprüfung). Das **Original** einer
+  historischen Mappe bleibt unangetastet (Befund I-12); die Ergebnisse eines Legacy-Imports
+  sind nicht mit frischen Standard-Experimenten poolbar. Beachte: eine openpyxl-Rettung
+  (Reparatur) verwirft gecachte Formelergebnisse der Übersicht; `extract_summary` löst die
+  INDIRECT-Formeln daher auch als Arrayformeln (`.text`) auf.
 - **Tutor-Phase:** `POST /api/tutor/start` je Blatt × Stufe, sequentiell. 429 und Transportfehler
   brechen ab; drei Fehler in Folge ebenfalls. Antworten gehen in `tutor_responses.jsonl`
   (vollständige API-Antwort) und `tutor_log.csv`. E2 wird nur gesetzt, wenn leer oder identisch.
   Live braucht `CONFIRM_ISOLATED_TUTOR=True` (Tutor mit eigener Datenbank).
-- **Judge-Phase:** die manuelle Skala läuft über `evaluation/judge.py` (Regel `manual-judge-1.1`,
-  Route `judge`). Judge-Alias ≠ Tutor-Alias, Mindest-`max_tokens` 3000 (I-15). Der Plan ist read-only.
+- **Judge-Phase:** die manuelle Skala läuft über `evaluation/judge.py` (Regel
+  `manual-judge-<TUTOR_PROMT_REVISION>` aus der beobachteten Serverkonfiguration,
+  Route `judge`). Judge-Alias ≠ Tutor-Alias, Mindest-`max_tokens` 3000 (I-15).
+  Der Plan ist read-only; die beobachtete Revision steht im Manifest und je Logzeile.
 - **Summary als Fragebogen (vor der Bewertung):** Nach dem Judge-Batch erzeugt Zelle 7.1 des
   `experiment.ipynb` die `derived/workbook_summary.xlsx` (Übersicht-Werte, INDIRECT ohne Cache
-  aufgelöst). Eine Summary mit menschlichen Bewertungen wird **nie** überschrieben; eine
-  unbewertete Summary wird neu erzeugt, sobald die Mappe neuer ist (z. B. nach Tutor-/Judge-Batch).
+  aufgelöst; auch als Arrayformeln über `.text`). Eine Summary mit menschlichen Bewertungen wird
+  **nie** überschrieben; als bewertet zählen nur Blattzeilen (Spalte B gefüllt) — AVG-/Summenzeilen
+  zählen nicht. Eine unbewertete Summary wird neu erzeugt, sobald die Mappe neuer ist
+  (z. B. nach Tutor-/Judge-Batch) oder `REGENERATE_SUMMARY=True` gesetzt ist; letzteres ist der
+  Ausweg, wenn die Summary aus einer älteren Bibliotheksversion (Kernel-Cache) heraus gebrochen
+  oder veraltet ist.
 - **Human-Phase (im `auswertung.ipynb`, F11):** Der Mensch bewertet **nur die Summary**
   (Spalten M = Bewertung 0-5, N = Grund, je Blatt-Zeile; Anker `manual-judge-1.1`).
   Der optionale Transfer übernimmt M/N in die Übersicht der Mappe (Konflikte werden
@@ -537,6 +557,21 @@ wurden entsprechend angepasst (Stufenzeilen 8-11 bleiben direkte Eingaben).
   Verteilungen, Plots (matplotlib, keine seaborn-Abhängigkeit) und optional
   `derived/auswertung_*.csv`. Fehlende Werte bleiben leer, nie 0. Je Experiment genau
   ein Tutor-LLM; mehrere Judges werden getrennt ausgewertet.
+- **Markdown-Berichte (Schritt 11 des `auswertung.ipynb`):** `write_markdown_report`
+  schreibt die vollständige Auswertung des Experiments ohne Code nach
+  `derived/auswertung.md` (Kopf: beobachtete Promptrevision, dann Stufen-, Status-,
+  Paar- und Einzeltabellen, übergebene Zusatztabellen und Abbildungsverweise).
+  `write_overall_report` schreibt `runs/manual/Gesamtauswertung.md` mit mehreren
+  Tabellen und **je `TUTOR_PROMT_REVISION` einem Kapitel**; Experimente ohne
+  beobachtete Revision stehen im Kapitel „unbekannt“, nicht lesbare Experimente
+  werden gemeldet. Beide Berichte fassen nur gespeicherte Werte zusammen.
+- **Promptrevision:** Die beobachtete `prompt_revision` der Serverantworten steht in
+  `experiment.json` (`observed.prompt_revision`), in `Übersicht!A1` der Mappe (die
+  Nummernspalte braucht keinen Titel) und damit auch in der `workbook_summary.xlsx`.
+  Sie steckt **nicht** im `config_sha256`; Preflight und Batch prüfen sie deshalb
+  getrennt und brechen bei Abweichung ab (`prompt_revision_drift`, neue
+  `EXPERIMENT_ID` verwenden). Ältere Mappen ohne Revision bleiben „unbekannt“ —
+  nie nachträglich eintragen.
 - **Provider-Abgleich:** zwei getrennte, optionale Schalter, die direkt nach dem jeweiligen Batch laufen:
   `TRANSFER_PROVIDER_USAGE_TUTOR` (Quelle `tutor_log.csv`) schreibt die gemessenen Tokens der Anfrage und
   die EUR-Kosten in Spalte D als `650 (€0.000144)` und setzt den Kopf auf „Token Antwort (gemessen)“;
@@ -553,12 +588,24 @@ wurden entsprechend angepasst (Stufenzeilen 8-11 bleiben direkte Eingaben).
   Anfragen des Batches (Empfang ab Batch-Start) zugeordnet sind. Die Mappe wird erst am Ende einmal geschrieben.
   Bleiben Anfragen offen, meldet das Ergebnis sie in `offen` mit `naechste_abweichung_s`: Ein großer Wert
   heißt, der Provider hat diese Anfrage noch nicht geliefert; später mit denselben Logs erneut abgleichen.
-  Zuordnung: Status 200 mit Tokenwert; der Versuchszeitstempel muss im Intervall
-  [Sendezeit − 2 s, Empfangszeit + 2 s] der Logzeile liegen (`sent_utc` ab dieser Version, sonst nur
-  Empfangszeit ±2 s). Paare werden global nach kleinster Abweichung zur Intervallmitte vergeben, je Versuch und je Logzeile
-  höchstens eins; Modelle müssen zusammenpassen. Zeitstempel mit gekürzten Bruchteilen (`.4Z`) werden
-  normalisiert. Versuche mit unlesbarem Zeitstempel bleiben in `provider_usage_log.csv` sichtbar
-  (`model_abgleich = zeitstempel_unlesbar`) und werden nie still verworfen.
+   Zuordnung: Status 200 mit Tokenwert; der Versuchszeitstempel muss im Intervall
+   [Sendezeit − 2 s, Empfangszeit + 2 s] der Logzeile liegen (`sent_utc` ab dieser Version, sonst nur
+   Empfangszeit ±2 s). Paare werden global nach kleinster Abweichung zur Empfangszeit vergeben, je
+   Versuch und je Logzeile höchstens eins; Modelle müssen zusammenpassen. Weicht der interne
+   Provider-Modellname vom Alias der Logzeile ab (z. B. `qwen4-35b-a3b` der Management-API gegen
+   `qwen-4-35b:latest` als Tutor-Alias), ordnet nur die explizite Alias-Liste
+   `PROVIDER_MODEL_ALIASES` (Umgebung/`code/.env`, Paare `Alias=ProviderModell`, Komma/Semikolon
+   getrennt) zu; solche Paare erscheinen als `model_abgleich = alias` (Berichtzähler `modell_alias`),
+   die Namen stehen in `model` und `matched_model`. Ohne passende Alias-Zeile bleibt abweichend
+   benannt `nicht_zugeordnet`. Falsch gebaute Paare schlagen den Abgleich fehl, statt still
+   ignoriert zu werden. Der bedeutungslose Ollama-Standardtag `:latest` wird vor dem Vergleich
+   beidseitig entfernt (`qwen-4-35b:latest` = `qwen-4-35b`), andere Tags (`qwen3.6:27b` vs.
+   `qwen3.6:72b`) bleiben unterscheidbar. Zeitstempel mit gekürzten Bruchteilen (`.4Z`) werden
+   normalisiert. Versuche mit unlesbarem Zeitstempel bleiben in `provider_usage_log.csv` sichtbar
+   (`model_abgleich = zeitstempel_unlesbar`) und werden nie still verworfen. Beobachtet
+   (2026-12-10, arkane): der Versuchsstempel liegt ~0,3 s nach der Empfangszeit; der frühere
+   Intervallmitten-Anker verschob die Paarbildung bei kurzen Anfragen systematisch auf die
+   Nachbarzeile — der Anker ist jetzt die Empfangszeit.
   Nutzt der Judge einen anderen Provider, den Judge-Schalter auf `False` lassen. Die Mappe wird nicht verändert (I-10).
 
 Funktionsverlust gegenüber der entfernten interaktiven Testbench: keine
@@ -592,8 +639,9 @@ weil der USER-Teil je Zeile variiert). Der komplette Prompt je Zeile wird
 bewusst **nicht** in die Mappe geschrieben (die frühere Spalte I "LLM Promt"
 wird beim nächsten Lauf automatisch entfernt); die beobachteten Prompts liegen
 in der Serverantwort bzw. im Judge-Log.
-Transport ist die geschützte Route `POST /api/evaluation/judge` mit `rubric="manual-judge-1.1"`
-(Regel `manual-judge-1.1`) — kein direkter Providerzugriff vom Client. Die
+Transport ist die geschützte Route `POST /api/evaluation/judge` mit der
+revisionsabhaengigen Regel `manual-judge-<TUTOR_PROMT_REVISION>` (aus der
+beobachteten Serverkonfiguration) — kein direkter Providerzugriff vom Client. Die
 manuelle Skala ist ein **Kalibrierungsartefakt**: getrennt von Humanratings
 (Spalten E/F) und von rubric-1.0-Judge-Ratings (`judge-rubric-1.0-v2`); sie
 wird nie in `ratings.jsonl`, Berichte oder Forschungskennzahlen importiert

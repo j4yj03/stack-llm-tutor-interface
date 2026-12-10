@@ -470,3 +470,15 @@ def test_run_checks_for_run_writes_checks_file(tmp_path: Path, monkeypatch):
 
 def test_normalize_expression_is_whitespace_and_case_insensitive():
     assert normalize_expression("  A +  B\n") == "a + b"
+
+
+def test_identity_evidence_carries_the_prompt_revision():
+    generation = make_generation("Kurzer Hinweis.")
+    generation["returned"]["prompt_revision"] = "r1"
+    identity = check_by_id(run_checks(generation, CASE, PROFILES["steps"], POLICY),
+                           "response_identity")
+    assert identity["evidence"]["prompt_revision"] == "r1"
+    # Ohne Angabe bleibt das Feld None (nie geraten).
+    plain = check_by_id(run_checks(make_generation("Kurzer Hinweis."), CASE,
+                                   PROFILES["steps"], POLICY), "response_identity")
+    assert plain["evidence"]["prompt_revision"] is None

@@ -129,6 +129,21 @@ def test_missing_workbook_is_an_error(tmp_path):
         extract_overview_values(tmp_path / "fehlt.xlsx")
 
 
+def test_array_formulas_resolve_without_cache(tmp_path):
+    """Excel kann dieselbe Formel als Arrayformel ablegen; ohne Cache wird `.text` aufgelöst."""
+    from openpyxl.worksheet.formula import ArrayFormula
+
+    source = _build_workbook(tmp_path / "arbogen.xlsx")
+    workbook = openpyxl.load_workbook(source)
+    overview = workbook["Übersicht"]
+    overview["J2"] = ArrayFormula("J2", FORMULAS["J"].format(row=2))
+    workbook.save(source)
+    result = extract_overview_values(source, tmp_path / "out.xlsx")
+    summary = openpyxl.load_workbook(tmp_path / "out.xlsx", data_only=True)["Übersicht"]
+    assert summary["J2"].value == "tutor-alias"
+    assert "J2" not in result["unresolved_cells"]
+
+
 def test_summary_writes_json_compatible_values(tmp_path):
     """Werte müssen JSON-serialisierbar bleiben (keine openpyxl-Sonderobjekte)."""
     import json

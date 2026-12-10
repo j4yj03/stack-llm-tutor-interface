@@ -692,3 +692,61 @@ def test_ausgaben_csv_header_only_without_generations(tmp_path: Path):
         reader = csv.reader(handle, delimiter=";")
         assert next(reader)[0] == "job_id"
         assert next(reader, None) is None
+
+
+# --------------------------------------------------------------------------
+# Promptrevision in Berichten, Paarvergleichen und Mapping
+# --------------------------------------------------------------------------
+
+def test_report_and_comparison_carry_the_prompt_revision(run_dir):
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    generations = read_jsonl(run_dir / "generations.jsonl")
+    for record in generations:
+        if isinstance(record.get("returned"), dict):
+            record["returned"]["prompt_revision"] = "r1"
+    (run_dir / "generations.jsonl").write_text(
+        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in generations),
+        encoding="utf-8",
+    )
+    build_report(run_dir)
+    summary_path = run_dir / "derived" / "summary.csv"
+    rows = read_csv(summary_path)
+    assert rows and all(row["prompt_revision"] == "r1" for row in rows)
+    report_text = (run_dir / "derived" / "report.md").read_text(encoding="utf-8")
+    assert "| r1 |" in report_text  # Revision als Spalte im Bericht
+
+
+def test_ausgaben_csv_contains_the_prompt_revision(run_dir):
+    generations = read_jsonl(run_dir / "generations.jsonl")
+    for record in generations:
+        if isinstance(record.get("returned"), dict):
+            record["returned"]["prompt_revision"] = "r1"
+    (run_dir / "generations.jsonl").write_text(
+        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in generations),
+        encoding="utf-8",
+    )
+    from evaluation.report import export_ausgaben_csv
+
+    result = export_ausgaben_csv(run_dir)
+    rows = read_csv(Path(result["path"]), delimiter=";")
+    # Fehlversuche ohne Antwort bleiben leer; Erfolgstraeger tragen die Revision.
+    assert rows and {row["prompt_revision"] for row in rows} == {"", "r1"}
+    assert any(row["prompt_revision"] == "r1" for row in rows)
+
+
+def test_review_packet_stays_blind_but_mapping_carries_the_revision(run_dir):
+    generations = read_jsonl(run_dir / "generations.jsonl")
+    for record in generations:
+        if isinstance(record.get("returned"), dict):
+            record["returned"]["prompt_revision"] = "r1"
+    (run_dir / "generations.jsonl").write_text(
+        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in generations),
+        encoding="utf-8",
+    )
+    export_review_packet(run_dir)
+    packet_text = (run_dir / "reviews" / "review_packet.csv").read_text(encoding="utf-8-sig")
+    assert "prompt_revision" not in packet_text  # Verblindung bleibt
+    mapping = json.loads(
+        (run_dir / "reviews" / "review_mapping.json").read_text(encoding="utf-8")
+    )["mapping"]
+    assert mapping and all(entry.get("prompt_revision") == "r1" for entry in mapping.values())

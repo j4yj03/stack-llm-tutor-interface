@@ -13,10 +13,10 @@ from app import config, evaluation_api
 from app.schemas import MANUAL_SCALE_OUTPUT_SCHEMA
 from app.hint_policy import HintPolicy
 from evaluation import judge
+from app.schemas import MANUAL_SCALE_RULE_ID
 from evaluation.judge import (
     JUDGE_BEGRUENDUNG_HEADER,
     JUDGE_BEWERTUNG_HEADER,
-    MANUAL_SCALE_RULE_ID,
     JudgeError,
     build_judge_payload,
     ensure_llm_columns,
@@ -258,6 +258,7 @@ def test_read_targets_status_and_payload(tmp_path):
     assert reference["reference_answer"] == "-2*x*sin(x^2+1)"
     payload = build_judge_payload(
         targets[0], HintPolicy().get(0), reference, "correct", None,
+        rubric=MANUAL_SCALE_RULE_ID,
     )
     assert payload["review_id"] == "R01-L0"
     assert payload["stage"] == "diagnostic"

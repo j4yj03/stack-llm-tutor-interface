@@ -1,9 +1,21 @@
 # Prompt-Datenquellen: Wie sich der LLM-Prompt zusammensetzt
 
-Stand: 2026-12-07, Code-Stand `app/prompt_builder.py`, `app/main.py`,
-`app/hint_policy.py`, `app/runtime_config.py`. Dieser Text beantwortet, wie
-`hint_levels` und die `diagnoses` in den Hilfestufen verwendet werden, und
-zeigt alle Informationsquellen des Prompts.
+Stand: 2026-12-10, Code-Stand `app/prompt_builder.py`, `app/prompt_texts.py`,
+`app/main.py`, `app/hint_policy.py`, `app/runtime_config.py`. Dieser Text
+beantwortet, wie `hint_levels` und die `diagnoses` in den Hilfestufen verwendet
+werden, und zeigt alle Informationsquellen des Prompts.
+
+**Wortlaut vs. Logik (seit 2026-12-10):** Die Prompttexte selbst stehen nicht
+mehr im Code, sondern als Daten in `code/config/promts/prompts.json`. Oberster
+Schlüssel ist die Revision aus `TUTOR_PROMT_REVISION` (Standard `r1`, wortgleich
+mit dem bisherigen Stand); sie liefert Tutorrolle, Regeln, Abschnittstitel und
+beide Judge-Rubriktexte. `app/prompt_builder.py` entscheidet weiterhin über
+Auswahl, Reihenfolge, Isolation untrusted Inputs und die Doppelfreigabe. Die
+Revision ist beobachtbares Metadatum (`prompt_revision` in `/health`, den
+Tutor-Antworten, `/api/evaluation/config`, im Experimentmanifest, in
+`Übersicht!A1` der Mappen und in den Markdown-Berichten) und geht bewusst
+**nicht** in `config_sha256` ein — ein Textwechsel ist also nur über dieses
+Feld nachweisbar.
 
 ## Kurzantwort
 

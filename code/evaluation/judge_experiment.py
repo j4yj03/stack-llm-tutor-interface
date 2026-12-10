@@ -32,7 +32,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from evaluation.judge_export import ensure_tutor_llm_headers
 from evaluation.judge import (
-    MANUAL_SCALE_RULE_ID,
     JudgeError,
     _request_transport,
     _parse_context_flags,
@@ -65,6 +64,10 @@ LEGACY_TOKEN_HEADERS = ("Token (geschätzt)", "Token (gemessen)", "Token Antwort
                         "Token Antwort (gemessen)", "Token Antwort (gemischt)")
 # Spalte D nach dem Provider-Abgleich: "<Tokens der Anfrage> (€<Kosten>)". Ohne Kostenwert "(€–)".
 MEASURED_TOKEN_PATTERN = re.compile(r"^(\d+) \(€([0-9.]+|–)\)$")
+# Übersicht!A1 trägt die beobachtete Promptrevision (die Nummernspalte braucht
+# keinen Titel). Die Summary erbt die Zelle beim Kopieren (extract_summary.py).
+OVERVIEW_REVISION_CELL = (1, 1)
+OVERVIEW_NUMBER_HEADER = "#"
 TUTOR_SYSTEMPROMPT_TITLE = "Tutor LLM Systempromt"
 LEGACY_TUTOR_SYSTEMPROMPT_TITLE = "LLM Systempromt"
 LEVEL_PROMPT_MARKER = "AKTUELLE HILFESTUFE:"
@@ -133,6 +136,9 @@ class ManifestObserved(_Strict):
     manual_judge_rule_id: Optional[str] = None
     judge_model_configured: Optional[str] = None
     hint_policy: Optional[dict] = None
+    # Beobachtete Prompttextrevision des Servers (TUTOR_PROMT_REVISION).
+    # Sie steckt NICHT im config_sha256; die Drift wird hier separat geprüft.
+    prompt_revision: Optional[str] = None
 
 
 class ExperimentManifest(_Strict):
@@ -347,6 +353,74 @@ def normalize_template(
         result["backup"] = str(backup)
         result["sha256_after"] = sha256_file(template_path)
     return result
+
+
+def repair_workbook(
+    path: Path,
+    *,
+    write: bool = False,
+    backup_dir: Optional[Path] = None,
+) -> dict:
+    """Alte/defekte Experimentmappe auf den aktuellen Standard bringen.
+
+    Wiederholt für Experimentmappen, was `normalize_template` für die Vorlage
+    leistet (Befunde I-01…I-04): Kontextflags `C2` aller Rxx-Blätter auf den
+    Standardkontext, `A6` auf `Hilfestufe`, Aufgabentext leerer Versuchsblätter
+    auf die Aufgabe der sendbaren Blätter. Zusätzlich installiert sie die
+    E7/F7-Spiegelformeln der Summary-Umstellung (F10), die alte Mappen fehlen.
+
+    Ohne `write` (Standard) reiner Trockenlauf: Befunde und Änderungsliste,
+    keine Schreibzugriffe. Mit `write=True` sichert die Standardisierung einmal
+    vor dem ersten Schreiben (`backups/`) und die Spiegelformeln einmal je
+    Sitzung; danach müssen die Blätter standardisiert sein, sonst
+    ExperimentError. Konsistenzbefunde (Antworten, STACK-Status) sind
+    Datenprobleme, werden nur gemeldet und blockieren die Reparatur nicht.
+
+    Das Original einer importierten historischen Mappe bleibt unangetastet
+    (Befund I-12): die Reparatur schreibt ausschließlich die Kopie im
+    Experimentordner.
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise ExperimentError("Arbeitsmappe nicht gefunden: " + str(path))
+    workbook = openpyxl.load_workbook(path)
+    sheets_data = read_sheets(workbook)
+    vorher = {
+        "nonstandard": nonstandard_sheets(sheets_data),
+        "konsistenz": consistency_problems(workbook, sheets_data),
+    }
+    if not write:
+        return {
+            "written": False,
+            "pfad": str(path),
+            "vorher": vorher,
+            "normalisierung": normalize_template(path, write=False),
+            "spiegelformeln": None,
+        }
+    normalisierung = normalize_template(
+        path, write=True,
+        backup_dir=Path(backup_dir) if backup_dir else path.parent / "backups",
+    )
+    spiegelformeln = apply_human_mirror_formulas(path, make_backup=True)
+    workbook = openpyxl.load_workbook(path)
+    sheets_data = read_sheets(workbook)
+    nachher = {
+        "nonstandard": nonstandard_sheets(sheets_data),
+        "konsistenz": consistency_problems(workbook, sheets_data),
+    }
+    if nachher["nonstandard"]:
+        raise ExperimentError(
+            "Reparatur unvollständig: " + ", ".join(nachher["nonstandard"])
+        )
+    return {
+        "written": True,
+        "pfad": str(path),
+        "vorher": vorher,
+        "normalisierung": normalisierung,
+        "spiegelformeln": spiegelformeln,
+        "nachher": nachher,
+        "backup": normalisierung.get("backup"),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -692,6 +766,41 @@ def split_system_prompt(content: Optional[str], level: int, extra_rules: Optiona
     return (base or None), (level_text or None)
 
 
+def read_prompt_revision(workbook) -> Optional[str]:
+    """Promptrevision aus Übersicht!A1 (leer bzw. alte Kopfzeile '#' = unbekannt)."""
+    if "Übersicht" not in workbook.sheetnames:
+        return None
+    value = workbook["Übersicht"].cell(*OVERVIEW_REVISION_CELL).value
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text == OVERVIEW_NUMBER_HEADER:
+        return None
+    return text
+
+
+def set_prompt_revision(workbook, revision: Optional[str]) -> bool:
+    """Schreibt die beobachtete Promptrevision nach Übersicht!A1.
+
+    Idempotent; eine abweichende Revision in derselben Mappe ist ein Fehler
+    (ein Experiment = genau eine Promptrevision). Der Wert stammt aus der
+    beobachteten Serverantwort, nicht aus der lokalen Umgebung.
+    """
+    if not revision or "Übersicht" not in workbook.sheetnames:
+        return False
+    current = read_prompt_revision(workbook)
+    if current == str(revision):
+        return False
+    if current is not None:
+        raise ExperimentError(
+            "Promptrevision der Mappe ist " + repr(current)
+            + ", Antwort stammt aus " + repr(str(revision))
+            + " — neue EXPERIMENT_ID verwenden"
+        )
+    workbook["Übersicht"].cell(*OVERVIEW_REVISION_CELL, value=str(revision))
+    return True
+
+
 def _find_level_row(ws, level: int) -> Optional[int]:
     for row in range(7, (ws.max_row or 6) + 1):
         value = ws.cell(row=row, column=1).value
@@ -830,6 +939,30 @@ def apply_human_mirror_formulas(workbook_path: Path, *, make_backup: bool = True
         "konflikte": conflicts,
         "konfliktzellen": conflicted,
     }
+
+
+def summary_has_human_ratings(summary_path: Path) -> bool:
+    """True, wenn eine Übersichtzeile mit Blattnamen (Spalte B) M oder N gefüllt hat.
+
+    AVG-/Summenzeilen (kein Blattname) zählen nicht als Bewertung; ihre Labels in
+    M/Q sind Vorlagentext, keine menschlichen Ratings.
+    """
+    import openpyxl
+
+    summary_path = Path(summary_path)
+    if not summary_path.is_file():
+        return False
+    summary = openpyxl.load_workbook(summary_path, data_only=True)
+    if "Übersicht" not in summary.sheetnames:
+        return False
+    overview = summary["Übersicht"]
+    for row in range(2, (overview.max_row or 1) + 1):
+        if not overview.cell(row=row, column=2).value:
+            continue
+        if (overview.cell(row=row, column=13).value is not None
+                or overview.cell(row=row, column=14).value is not None):
+            return True
+    return False
 
 
 def import_summary_ratings(directory: Path, summary_path: Optional[Path] = None, *,
@@ -973,6 +1106,8 @@ def _write_tutor_answer(
     alias = response.get("model")
     if alias:
         _set_tutor_alias(ws, str(alias), sheet_name)
+    # Beobachtete Promptrevision in Übersicht!A1 (einmal je Mappe).
+    set_prompt_revision(workbook, response.get("prompt_revision"))
     session_backup(workbook_path, backup_dir, make_backup)
     workbook.save(workbook_path)
     return {"zeile": row, "model": alias}
@@ -1036,9 +1171,22 @@ def run_tutor_round(
             "Konfigurationsdrift: Experiment erwartet " + manifest.observed.config_sha256
             + ", Server meldet " + body["config_sha256"] + " — neue EXPERIMENT_ID verwenden"
         )
+    # Die Promptrevision steckt nicht im Konfigurationshash und wird deshalb
+    # getrennt gegen das Manifest geprüft (sonst bliebe ein Textwechsel unsichtbar).
+    health_revision = body.get("prompt_revision")
+    if (manifest.observed.prompt_revision and health_revision
+            and manifest.observed.prompt_revision != health_revision):
+        raise ExperimentError(
+            "Promptrevisionsdrift: Experiment erwartet "
+            + repr(manifest.observed.prompt_revision) + ", Server meldet "
+            + repr(health_revision) + " — neue EXPERIMENT_ID verwenden"
+        )
     if manifest.observed.config_sha256 is None:
         manifest.observed.config_sha256 = body["config_sha256"]
         manifest.observed.hint_policy = body.get("hint_policy")
+        write_manifest(directory, manifest)
+    if manifest.observed.prompt_revision is None and health_revision:
+        manifest.observed.prompt_revision = str(health_revision)
         write_manifest(directory, manifest)
 
     post = post or _default_post
@@ -1047,7 +1195,8 @@ def run_tutor_round(
     backup_dir = directory / "backups"
     summary = {"batch_start_utc": batch_start_utc, "geplant": len(plan), "geschrieben": 0, "fehler": 0, "übersprungen": 0,
                "abbruch": None, "config_sha256": manifest.observed.config_sha256,
-               "tutor_modell": manifest.observed.tutor_model}
+               "tutor_modell": manifest.observed.tutor_model,
+               "prompt_revision": manifest.observed.prompt_revision}
     consecutive = 0
     log_path = directory / TUTOR_LOG
     responses_path = directory / "tutor_responses.jsonl"
@@ -1084,6 +1233,16 @@ def run_tutor_round(
             _append_csv(log_path, TUTOR_LOG_COLUMNS, {**label, "outcome": "config_drift",
                                                        "config_sha256": body.get("config_sha256") or ""})
             summary["abbruch"] = "config_drift"
+            break
+        observed_revision = body.get("prompt_revision")
+        if manifest.observed.prompt_revision is None and observed_revision:
+            manifest.observed.prompt_revision = str(observed_revision)
+            write_manifest(directory, manifest)
+        if (manifest.observed.prompt_revision and observed_revision
+                and str(observed_revision) != manifest.observed.prompt_revision):
+            _append_csv(log_path, TUTOR_LOG_COLUMNS, {**label, "outcome": "prompt_revision_drift",
+                                                       "fehler": "prompt_revision " + str(observed_revision)})
+            summary["abbruch"] = "prompt_revision_drift"
             break
         observed_model = body.get("model")
         if manifest.observed.tutor_model is None and observed_model:
@@ -1130,6 +1289,7 @@ def run_tutor_round(
             progress({"blatt": sheet_name, "stufe": level, "outcome": "written",
                       "zeile": written["zeile"], "hint": hint})
 
+    summary["prompt_revision"] = manifest.observed.prompt_revision
     summary["backup"] = session_backup_path(workbook_path)
     summary["übersprungen"] = sum(1 for row in plan_tutor_rows(sheets_data, selected, selected_levels, replace)
                                   if row["status"] != "senden")
@@ -1214,6 +1374,7 @@ def run_judge_round(
         judge_model=judge_model or None,
         backup_dir=directory / "backups",
         expected_config_sha256=manifest.observed.config_sha256,
+        expected_prompt_revision=manifest.observed.prompt_revision,
     )
     if result.get("backup"):
         _SESSION_BACKUPS[key] = result["backup"]
@@ -1223,6 +1384,19 @@ def run_judge_round(
         manifest.observed.manual_judge_rule_id = result.get("judge_rule")
         manifest.observed.judge_model_configured = result.get("judge_model_configured")
         write_manifest(directory, manifest)
+    # Beobachtete Rubrik-/Promptrevision (Serverquelle); fehlt sie, bleibt sie unbekannt.
+    judge_revision = result.get("prompt_revision")
+    if execute_live and judge_revision:
+        if (manifest.observed.prompt_revision is not None
+                and manifest.observed.prompt_revision != str(judge_revision)):
+            raise ExperimentError(
+                "Promptrevisionsdrift (Judge): Experiment erwartet "
+                + repr(manifest.observed.prompt_revision) + ", Server meldet "
+                + repr(str(judge_revision)) + " — neue EXPERIMENT_ID verwenden"
+            )
+        if manifest.observed.prompt_revision is None:
+            manifest.observed.prompt_revision = str(judge_revision)
+            write_manifest(directory, manifest)
     return result
 
 
@@ -1240,6 +1414,8 @@ def preflight_judge(base_url: str, timeout: float = 30.0, transport=None) -> dic
     return {
         "config_sha256": body.get("config_sha256"),
         "manual_judge_rule_id": body.get("manual_judge_rule_id"),
+        # Rubriktextrevision; die Rubrik-ID allein belegt den Wortlaut nicht.
+        "prompt_revision": body.get("prompt_revision"),
         "judge_model_configured": body.get("judge_model"),
         "judge_max_tokens": max_tokens,
         "max_tokens_ok": isinstance(max_tokens, int) and max_tokens >= MIN_JUDGE_MAX_TOKENS,
@@ -1283,6 +1459,94 @@ def provider_settings() -> Tuple[Optional[str], Optional[str], str]:
         return None, None, "PROVIDER_MANAGEMENT_API_URL muss https verwenden"
     return url, values["PROVIDER_MANAGEMENT_API_TOKEN"][0], "Quelle: " + ", ".join(
         sorted({source for _value, source in values.values()}))
+
+
+PROVIDER_ALIASES_VAR = "PROVIDER_MODEL_ALIASES"
+
+
+def _env_or_dotenv(key: str) -> str:
+    """Wert einer optionalen Variable aus Umgebung oder code/.env (Umgebung gewinnt)."""
+    env_value = os.getenv(key, "").strip()
+    if env_value:
+        return env_value
+    env_file = CODE_DIR / ".env"
+    if env_file.exists():
+        try:
+            from dotenv import dotenv_values
+
+            value = dotenv_values(env_file).get(key, "")
+        except ImportError:
+            value = ""
+        if value and str(value).strip():
+            return str(value).strip()
+    return ""
+
+
+def provider_model_aliases() -> Dict[str, str]:
+    """Explizite Namenpaare Alias -> Provider-Modellname für dasselbe Modell.
+
+    Quelle: Umgebung oder code/.env, Variable `PROVIDER_MODEL_ALIASES`; mehrere Paare
+    durch Komma/Semikolon getrennt, z. B. `qwen-4-35b:latest=qwen4-35b-a3b`. Tutor- und
+    Judge-Log führen den Alias (`model_returned`/`judge_model`), die Management-API
+    dagegen den internen Providernamen; ohne Paar bleibt der Modellvergleich auf
+    gleiche Namen und den als bedeutungslos normalisierten Ollama-Standardtag
+    `:latest` beschränkt. Falsch gebaute Paare schlagen fehl, statt still ignoriert
+    zu werden.
+    """
+    raw = _env_or_dotenv(PROVIDER_ALIASES_VAR)
+    if not raw:
+        return {}
+    aliases: Dict[str, str] = {}
+    for part in re.split(r"[;,]", raw):
+        entry = part.strip()
+        if not entry:
+            continue
+        if "=" not in entry:
+            raise ExperimentError(
+                PROVIDER_ALIASES_VAR + " erwartet Paare 'Alias=ProviderModell', gefunden: "
+                + repr(entry)
+            )
+        alias, provider_model = (side.strip() for side in entry.split("=", 1))
+        if not alias or not provider_model:
+            raise ExperimentError(
+                PROVIDER_ALIASES_VAR + ": leere Seite im Paar " + repr(entry)
+            )
+        aliases[alias] = provider_model
+    return aliases
+
+
+_LATEST_TAG = re.compile(r":latest$", re.IGNORECASE)
+
+
+def _model_without_latest_tag(name: str) -> str:
+    """Entfernt den bedeutungslosen Ollama-Standardtag `:latest` (grob uncasing)."""
+    return _LATEST_TAG.sub("", str(name or "").strip())
+
+
+def _models_equivalent(attempt_model: str, record_model: str,
+                       aliases: Optional[Dict[str, str]] = None) -> bool:
+    """Gleiche Namen, nur `:latest`-Tag unterschiedlich oder explizit deklariertes Alias-Paar.
+
+    Der Tag-Normalisierung wird bewusst nur `:latest` unterzogen (Ollama-Standardtag,
+    ohne Modellbedeutung); beliebige Tags wie `qwen3.6:27b` bleiben unterscheidbar.
+    """
+    attempt = str(attempt_model or "").strip()
+    record = str(record_model or "").strip()
+    if not attempt or not record:
+        return False
+    if attempt == record:
+        return True
+    if _model_without_latest_tag(attempt) == _model_without_latest_tag(record):
+        return True
+    if not aliases:
+        return False
+    for attempt_name, record_name in (
+        (attempt, record),
+        (_model_without_latest_tag(attempt), _model_without_latest_tag(record)),
+    ):
+        if aliases.get(record_name) == attempt_name or aliases.get(attempt_name) == record_name:
+            return True
+    return False
 
 
 def parse_provider_range(range_text: str) -> timedelta:
@@ -1452,8 +1716,17 @@ def read_provider_source_log(directory: Path, source: str) -> List[dict]:
     return records
 
 
-def _assign_attempts(usable: List[dict], records: List[dict]) -> Dict[int, int]:
-    """Eindeutige Paarbildung Versuch -> Logzeile (kleinste Abweichung zur Intervallmitte zuerst)."""
+def _assign_attempts(usable: List[dict], records: List[dict],
+                     aliases: Optional[Dict[str, str]] = None) -> Dict[int, int]:
+    """Eindeutige Paarbildung Versuch -> Logzeile (kleinste Abweichung zur Empfangszeit zuerst).
+
+    Beobachtet 2026-12-10 (arkane, Qwen4): der Versuchsstempel des Providers liegt
+    systematisch ~0,3 s nach der Empfangszeit der Anfrage — nicht in der Intervallmitte.
+    Die frühere Mitte-Heuristik verschob die Paarbildung bei kurzen Anfragen deshalb
+    systematisch auf die Nachbarzeile (erste Zeile leer, letzter Versuch unbenutzt).
+    Der Versuchsstempel muss weiterhin im Intervall [Sendezeit − W, Empfangszeit + W]
+    liegen; der Anker wählt nur unter den Kandidaten im Fenster.
+    """
     window = timedelta(seconds=PROVIDER_MATCH_WINDOW_SECONDS)
     candidates = []
     for a_index, row in enumerate(usable):
@@ -1465,13 +1738,10 @@ def _assign_attempts(usable: List[dict], records: List[dict]) -> Dict[int, int]:
             high = record["ts"] + window
             if not low <= stamp <= high:
                 continue
-            if row["model"] and record["model"] and row["model"] != record["model"]:
+            if row["model"] and record["model"] and not _models_equivalent(
+                    row["model"], record["model"], aliases):
                 continue
-            # Anker: Mitte des Anfrageintervalls (Sendezeit bis Empfangszeit). Der Versuchszeitstempel
-            # des Providers liegt irgendwo darin (Start, Ende oder dazwischen); die Mitte ist die
-            # robusteste Schätzung. Ohne Sendezeit gilt der Empfang.
-            anchor = record["ts"] if not record.get("sent") else record["sent"] + (record["ts"] - record["sent"]) / 2
-            candidates.append((abs((stamp - anchor).total_seconds()), a_index, r_index))
+            candidates.append((abs((stamp - record["ts"]).total_seconds()), a_index, r_index))
     candidates.sort()
     assigned: Dict[int, int] = {}
     used_records: set = set()
@@ -1487,18 +1757,22 @@ def usable_attempts(attempts: List[dict]) -> List[dict]:
     return [row for row in attempts if row.get("status") == 200 and row.get("usage_tok") is not None]
 
 
-def match_provider_attempts(attempts: List[dict], records: List[dict]) -> List[dict]:
+def match_provider_attempts(attempts: List[dict], records: List[dict],
+                            aliases: Optional[Dict[str, str]] = None) -> List[dict]:
     """Ordnet Status-200-Versuche mit Tokenwert den Batch-Logzeilen zu.
 
     Der Versuchszeitstempel des Providers muss im Intervall
     [Sendezeit − W, Empfangszeit + W] liegen (W = PROVIDER_MATCH_WINDOW_SECONDS).
     Ohne Sendezeit (Altdateien) gilt [Empfang − W, Empfang + W]. Die Paarbildung ist
-    global und eindeutig (siehe `_assign_attempts`). Modelle müssen übereinstimmen,
-    sofern beide angegeben sind. Versuche mit unlesbarem Zeitstempel bleiben als
+    global und eindeutig, geordnet nach kleinster Abweichung zur Empfangszeit
+    (siehe `_assign_attempts`). Modelle müssen übereinstimmen,
+    sofern beide angegeben sind; ein Paar aus der expliziten Alias-Liste
+    (`provider_model_aliases`) gilt ebenfalls als zusammenpassend und wird als
+    `model_abgleich='alias'` berichtet. Versuche mit unlesbarem Zeitstempel bleiben als
     `zeitstempel_unlesbar` sichtbar.
     """
     usable = usable_attempts(attempts)
-    assigned = _assign_attempts(usable, records)
+    assigned = _assign_attempts(usable, records, aliases)
     result = []
     for a_index, row in enumerate(usable):
         out = {key: row.get(key) for key in PROVIDER_CSV_COLUMNS if key in row}
@@ -1511,26 +1785,33 @@ def match_provider_attempts(attempts: List[dict], records: List[dict]) -> List[d
             out["model_abgleich"] = "nicht_zugeordnet"
         else:
             record = records[assigned[a_index]]
+            if not row["model"] or not record["model"]:
+                out["model_abgleich"] = "unbekannt"
+            elif _models_equivalent(row["model"], record["model"]):
+                out["model_abgleich"] = "ok"
+            else:
+                # Nur über die explizite Alias-Liste zugeordnet; beide Namen stehen im Bericht.
+                out["model_abgleich"] = "alias"
             out.update({
                 "matched_blatt": record["blatt"],
                 "matched_stufe": record["stufe"],
                 "matched_outcome": "written",
                 "matched_model": record["model"],
-                "model_abgleich": "ok" if row["model"] and record["model"] else "unbekannt",
                 "_antwort_sha256": record.get("antwort_sha256", ""),
             })
         result.append(out)
     return result
 
 
-def unmatched_records(attempts: List[dict], records: List[dict]) -> List[dict]:
+def unmatched_records(attempts: List[dict], records: List[dict],
+                      aliases: Optional[Dict[str, str]] = None) -> List[dict]:
     """Logzeilen ohne Zuordnung, mit der kleinsten Abweichung zu einem Versuch (Diagnose).
 
     `naechste_abweichung_s` zeigt, wie weit der nächste Versuch entfernt ist. Ein Wert
     deutlich über dem Fenster heißt: der Provider hat diese Anfrage (noch) nicht geliefert.
     """
     usable = usable_attempts(attempts)
-    assigned = _assign_attempts(usable, records)
+    assigned = _assign_attempts(usable, records, aliases)
     used = set(assigned.values())
     result = []
     for r_index, record in enumerate(records):
@@ -1553,8 +1834,9 @@ def unmatched_records(attempts: List[dict], records: List[dict]) -> List[dict]:
     return result
 
 
-def _pending_count(attempts: List[dict], records: List[dict]) -> int:
-    return len(unmatched_records(attempts, records))
+def _pending_count(attempts: List[dict], records: List[dict],
+                   aliases: Optional[Dict[str, str]] = None) -> int:
+    return len(unmatched_records(attempts, records, aliases))
 
 
 def transfer_tokens_to_workbook(
@@ -1636,10 +1918,11 @@ def _write_provider_log(directory: Path, source: str, rows: List[dict]) -> Path:
     return path
 
 
-def _batch_pending(attempts: List[dict], records: List[dict], since: Optional[datetime]) -> List[dict]:
+def _batch_pending(attempts: List[dict], records: List[dict], since: Optional[datetime],
+                   aliases: Optional[Dict[str, str]] = None) -> List[dict]:
     """Offene Anfragen des aktuellen Batches (Empfang ab Batch-Start)."""
     window = timedelta(seconds=PROVIDER_MATCH_WINDOW_SECONDS)
-    pending = unmatched_records(attempts, records)
+    pending = unmatched_records(attempts, records, aliases)
     if since is None:
         return pending
     return [item for item in pending
@@ -1668,7 +1951,9 @@ def run_provider_transfer(
     Ohne Wartezeit wird genau einmal abgefragt.
 
     Tutor: gemessene Tokens und EUR überschreiben Spalte D der zugeordneten Zeilen.
-    Judge: nur Zuordnung in `provider_usage_log.csv`.
+    Judge: nur Zuordnung in `provider_usage_log.csv`. Weicht der interne Provider-
+    Modellname vom Alias der Logzeile ab, wird das Paar nur über die explizite
+    Alias-Liste `PROVIDER_MODEL_ALIASES` (Umgebung/code/.env) zugeordnet.
     """
     if source not in PROVIDER_SOURCES:
         raise ExperimentError("Unbekannte Abgleichsquelle: " + repr(source))
@@ -1677,6 +1962,7 @@ def run_provider_transfer(
     url, token, credential_source = provider_settings()
     if url is None:
         raise ExperimentError("Provider-Abgleich nicht möglich: " + credential_source)
+    aliases = provider_model_aliases()
     directory = Path(directory)
     since = _aware_utc(since_utc) if since_utc else None
     fetcher = fetch or fetch_provider_attempts
@@ -1688,13 +1974,13 @@ def run_provider_transfer(
     while True:
         attempts = fetcher(url, token, provider_range, timeout)
         polls += 1
-        pending = _batch_pending(attempts, records, since)
+        pending = _batch_pending(attempts, records, since, aliases)
         if not pending or waited + poll_seconds > wait_seconds or poll_seconds <= 0:
             break
         sleeper(poll_seconds)
         waited += poll_seconds
 
-    rows = match_provider_attempts(attempts, records)
+    rows = match_provider_attempts(attempts, records, aliases)
     if PROVIDER_SOURCES[source]["writes_workbook"]:
         rows = transfer_tokens_to_workbook(directory, rows, make_backup=make_backup)
     for row in rows:
@@ -1704,10 +1990,11 @@ def run_provider_transfer(
     for row in rows:
         status = row.get("excel_status") or "–"
         counts[status] = counts.get(status, 0) + 1
-    pending = _batch_pending(attempts, records, since)
+    pending = _batch_pending(attempts, records, since, aliases)
     return {
         "quelle": source,
         "herkunft": credential_source,
+        "modell_aliases": [name + "=" + provider for name, provider in sorted(aliases.items())],
         "range": provider_range,
         "abfragen": polls,
         "wartezeit_s": waited,
@@ -1718,6 +2005,7 @@ def run_provider_transfer(
         "mit_tokenwert": len(rows),
         "zugeordnet": sum(1 for row in rows if row["matched_blatt"]),
         "modell_ok": sum(1 for row in rows if row["model_abgleich"] == "ok"),
+        "modell_alias": sum(1 for row in rows if row["model_abgleich"] == "alias"),
         "modell_unbekannt": sum(1 for row in rows if row["model_abgleich"] == "unbekannt"),
         "nicht_zugeordnet": sum(1 for row in rows if row["model_abgleich"] == "nicht_zugeordnet"),
         "zeitstempel_unlesbar": sum(1 for row in rows if row["model_abgleich"] == "zeitstempel_unlesbar"),
@@ -1750,6 +2038,9 @@ def load_results(directory: Path) -> pd.DataFrame:
     workbook_formulas = openpyxl.load_workbook(directory / "workbook.xlsx", data_only=False)
     status = read_stack_status(workbook)
     overview_values = workbook["Übersicht"]
+    # Beobachtete Promptrevision: Mappe (Übersicht!A1) vor Manifest; fehlt beides,
+    # bleibt der Wert None (nie geraten).
+    prompt_revision = read_prompt_revision(workbook) or manifest.observed.prompt_revision
     last_outcome: Dict[Tuple[str, str], str] = {}
     log_path = directory / TUTOR_LOG
     if log_path.exists():
@@ -1779,6 +2070,7 @@ def load_results(directory: Path) -> pd.DataFrame:
             rows.append({
                 "blatt": name,
                 "stufe": level,
+                "prompt_revision": prompt_revision,
                 "stack_status": status.get(name, {}).get("status") or None,
                 "tutor_modell": alias_tutor,
                 "judge_modell": alias_judge,
@@ -1793,7 +2085,7 @@ def load_results(directory: Path) -> pd.DataFrame:
                 "letzter_lauf_tutor": last_outcome.get((name, str(level))) or None,
             })
     return pd.DataFrame(rows, columns=[
-        "blatt", "stufe", "stack_status", "tutor_modell", "judge_modell", "hinweis_vorhanden",
+        "blatt", "stufe", "prompt_revision", "stack_status", "tutor_modell", "judge_modell", "hinweis_vorhanden",
         "tokens_geschätzt", "tokens_gemessen", "kosten_eur", "human_bewertung", "human_grund", "judge_bewertung",
         "judge_begründung", "letzter_lauf_tutor",
     ])
@@ -1855,3 +2147,262 @@ def export_results(directory: Path, df: pd.DataFrame, summaries: Dict[str, pd.Da
         frame.to_csv(path, sep=";", index=with_index, encoding="utf-8-sig")
         written[name] = str(path)
     return written
+
+
+# --------------------------------------------------------------------------
+# Markdown-Berichte (offline; Tabellen aus den bereits gelesenen Werten)
+# --------------------------------------------------------------------------
+
+MARKDOWN_REPORT_NAME = "auswertung.md"
+OVERALL_REPORT_NAME = "Gesamtauswertung.md"
+UNKNOWN_REVISION_LABEL = "unbekannt"
+_MARKDOWN_LIMITS = (
+    "Grenzen: Human- und Judge-Werte bleiben getrennt und werden nie zu einer "
+    "Gesamtnote verrechnet. Judge-Werte sind Modellbewertungen (Kalibrierungs"
+    "artefakt), keine menschliche Evidenz und keine symbolische Verifikation. "
+    "Fehlende Werte stehen als „–“ und bedeuten nicht „gut“ oder „geprüft“. "
+    "Die Promptrevision ist eine konfigurierte Bedingung, kein Qualitätsnachweis; "
+    "Unterschiede zwischen Revisionen sind ohne gleiche Aufgaben, Modelle und "
+    "Stufen nicht vergleichbar."
+)
+
+
+def _md_cell(value) -> str:
+    """Zellwert als Markdown-Text; fehlende Werte als „–“, nie geraten."""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return "–"
+    if isinstance(value, float):
+        text = "%.6g" % value
+    else:
+        text = str(value)
+    if not text.strip():
+        return "–"
+    return text.replace("|", "\\|").replace("\r", " ").replace("\n", "<br>")
+
+
+def markdown_table(frame: pd.DataFrame, *, index: bool = False) -> str:
+    """Rendert einen DataFrame als Markdown-Tabelle (ohne Fremdabhängigkeit)."""
+    if frame is None or len(frame.columns) == 0:
+        return "_keine Daten_"
+    data = frame.reset_index() if index else frame
+    if data.empty:
+        return "_keine Zeilen_"
+    headers = [_md_cell(column) for column in data.columns]
+    lines = ["| " + " | ".join(headers) + " |",
+             "| " + " | ".join("---" for _ in headers) + " |"]
+    for row in data.itertuples(index=False, name=None):
+        lines.append("| " + " | ".join(_md_cell(value) for value in row) + " |")
+    return "\n".join(lines)
+
+
+def _experiment_metadata(directory: Path, manifest: ExperimentManifest,
+                         df: pd.DataFrame) -> Dict[str, object]:
+    """Identität und Kennzahlen eines Experiments (nur beobachtete Werte)."""
+    revision = None
+    if not df.empty and "prompt_revision" in df.columns:
+        values = sorted({str(value) for value in df["prompt_revision"].dropna() if str(value).strip()})
+        revision = values[0] if len(values) == 1 else (", ".join(values) or None)
+    revision = revision or manifest.observed.prompt_revision
+    judge_models = sorted({str(value) for value in df["judge_modell"].dropna()
+                           if str(value).strip()}) if not df.empty else []
+    tutor_models = sorted({str(value) for value in df["tutor_modell"].dropna()
+                           if str(value).strip()}) if not df.empty else []
+    return {
+        "experiment_id": manifest.experiment_id,
+        "verzeichnis": str(directory),
+        "beschreibung": manifest.description,
+        "erstellt_utc": manifest.created_utc,
+        "prompt_revision": revision,
+        "tutor_modell": ", ".join(tutor_models) or None,
+        "judge_modelle": ", ".join(judge_models) or None,
+        "config_sha256": manifest.observed.config_sha256,
+        "manual_judge_rule_id": manifest.observed.manual_judge_rule_id,
+        "blaetter": len(manifest.selection.sheets),
+        "stufen": ", ".join(str(level) for level in manifest.selection.levels),
+        "zeilen": int(len(df)),
+        "mit_hinweis": int(df["hinweis_vorhanden"].sum()) if not df.empty else 0,
+        "human_n": int(df["human_bewertung"].count()) if not df.empty else 0,
+        "human_mittel": float(df["human_bewertung"].mean()) if not df.empty
+        and df["human_bewertung"].count() else None,
+        "judge_n": int(df["judge_bewertung"].count()) if not df.empty else 0,
+        "judge_mittel": float(df["judge_bewertung"].mean()) if not df.empty
+        and df["judge_bewertung"].count() else None,
+        "tokens_gemessen": int(df["tokens_gemessen"].sum()) if not df.empty
+        and df["tokens_gemessen"].count() else None,
+        "kosten_eur": float(df["kosten_eur"].sum()) if not df.empty
+        and df["kosten_eur"].count() else None,
+    }
+
+
+def write_markdown_report(
+    directory: Path,
+    df: pd.DataFrame,
+    summaries: Dict[str, pd.DataFrame],
+    *,
+    tables: Optional[Dict[str, pd.DataFrame]] = None,
+    plots: Optional[Sequence[Path]] = None,
+    title: Optional[str] = None,
+) -> Path:
+    """Schreibt die vollständige Auswertung als Markdown nach `derived/auswertung.md`.
+
+    Enthält ausschließlich Ergebnisse (Kapitel, Tabellen, Abbildungsverweise),
+    keinen Code. `tables` ergänzt in der übergebenen Reihenfolge weitere
+    Kapitel (z. B. Kennzahlen, Verteilung, Status, Kosten).
+    """
+    directory = Path(directory)
+    manifest = load_manifest(directory)
+    meta = _experiment_metadata(directory, manifest, df)
+    derived = directory / "derived"
+    derived.mkdir(parents=True, exist_ok=True)
+    target = derived / MARKDOWN_REPORT_NAME
+
+    meta_frame = pd.DataFrame(
+        [{"Feld": key, "Wert": value} for key, value in meta.items()]
+    )
+    parts: List[str] = [
+        "# " + (title or ("Auswertung: " + manifest.experiment_id)),
+        "",
+        "Erzeugt (UTC): " + _utc_now(),
+        "",
+        "## 1. Experiment und Promptrevision",
+        "",
+        "Promptrevision (`TUTOR_PROMT_REVISION`): **"
+        + str(meta["prompt_revision"] or UNKNOWN_REVISION_LABEL) + "**",
+        "",
+        markdown_table(meta_frame),
+        "",
+        "## 2. Ergebnisse je Stufe",
+        "",
+        markdown_table(summaries.get("je_stufe", pd.DataFrame()).round(3)),
+        "",
+        "## 3. Ergebnisse je Stufe und STACK-Status",
+        "",
+        markdown_table(summaries.get("je_stufe_status", pd.DataFrame()).round(3)),
+        "",
+        "## 4. Human ↔ Judge (nur beidseitig gefüllte Zeilen)",
+        "",
+        markdown_table(summaries.get("paare", pd.DataFrame()).round(3)),
+        "",
+        "## 5. Judge-Bewertungen je Blatt und Stufe",
+        "",
+        markdown_table(summaries.get("heatmap", pd.DataFrame()), index=True),
+    ]
+    chapter = 6
+    for name, frame in (tables or {}).items():
+        parts.extend(["", "## " + str(chapter) + ". " + str(name), "",
+                      markdown_table(frame if isinstance(frame, pd.DataFrame) else pd.DataFrame(frame))])
+        chapter += 1
+    if plots:
+        parts.extend(["", "## " + str(chapter) + ". Abbildungen", ""])
+        for plot in plots:
+            name = Path(plot).name
+            parts.append("![" + name + "](" + name + ")")
+        chapter += 1
+    parts.extend(["", "## " + str(chapter) + ". Einzelwerte", "",
+                  markdown_table(df), "",
+                  "## " + str(chapter + 1) + ". Grenzen", "", _MARKDOWN_LIMITS, ""])
+    target.write_text("\n".join(parts), encoding="utf-8")
+    return target
+
+
+def collect_experiment_overviews(root: Optional[Path] = None) -> Tuple[List[Dict[str, object]], List[str]]:
+    """Liest alle Experimente eines Wurzelordners offline (Fehler werden gemeldet)."""
+    root = Path(root) if root is not None else experiments_root()
+    overviews: List[Dict[str, object]] = []
+    problems: List[str] = []
+    if not root.exists():
+        return overviews, ["Kein Experimentordner: " + str(root)]
+    for directory in sorted(path for path in root.iterdir() if path.is_dir()):
+        if not (directory / "experiment.json").is_file():
+            continue
+        try:
+            manifest = load_manifest(directory)
+            df = load_results(directory)
+        except (ExperimentError, KeyError, OSError, ValueError) as error:
+            problems.append(directory.name + ": " + str(error)[:200])
+            continue
+        overviews.append(_experiment_metadata(directory, manifest, df))
+    return overviews, problems
+
+
+def write_overall_report(root: Optional[Path] = None, *, output: Optional[Path] = None) -> Path:
+    """Schreibt `Gesamtauswertung.md` in den Wurzelordner der Experimente.
+
+    Je Promptrevision (`TUTOR_PROMT_REVISION`) entsteht ein eigenes Kapitel mit
+    mehreren Tabellen; Experimente ohne beobachtete Revision stehen im Kapitel
+    „unbekannt“. Der Bericht fasst nur bereits gespeicherte Werte zusammen und
+    startet weder Anfragen noch Bewertungen.
+    """
+    root = Path(root) if root is not None else experiments_root()
+    overviews, problems = collect_experiment_overviews(root)
+    target = Path(output) if output is not None else root / OVERALL_REPORT_NAME
+    columns = ["experiment_id", "tutor_modell", "judge_modelle", "blaetter", "stufen",
+               "zeilen", "mit_hinweis", "human_n", "human_mittel", "judge_n",
+               "judge_mittel", "tokens_gemessen", "kosten_eur", "erstellt_utc"]
+
+    groups: Dict[str, List[Dict[str, object]]] = {}
+    for entry in overviews:
+        groups.setdefault(str(entry["prompt_revision"] or UNKNOWN_REVISION_LABEL), []).append(entry)
+
+    summary_rows = []
+    for revision in sorted(groups):
+        entries = groups[revision]
+        human = [entry["human_mittel"] for entry in entries if entry["human_mittel"] is not None]
+        judge = [entry["judge_mittel"] for entry in entries if entry["judge_mittel"] is not None]
+        summary_rows.append({
+            "prompt_revision": revision,
+            "experimente": len(entries),
+            "zeilen": sum(int(entry["zeilen"]) for entry in entries),
+            "mit_hinweis": sum(int(entry["mit_hinweis"]) for entry in entries),
+            "human_n": sum(int(entry["human_n"]) for entry in entries),
+            "human_mittel_der_experimente": sum(human) / len(human) if human else None,
+            "judge_n": sum(int(entry["judge_n"]) for entry in entries),
+            "judge_mittel_der_experimente": sum(judge) / len(judge) if judge else None,
+        })
+
+    parts: List[str] = [
+        "# Gesamtauswertung der manuellen Experimente",
+        "",
+        "Erzeugt (UTC): " + _utc_now(),
+        "",
+        "Quelle: " + str(root),
+        "",
+        "## 1. Überblick je Promptrevision",
+        "",
+        markdown_table(pd.DataFrame(summary_rows, columns=[
+            "prompt_revision", "experimente", "zeilen", "mit_hinweis", "human_n",
+            "human_mittel_der_experimente", "judge_n", "judge_mittel_der_experimente",
+        ])),
+        "",
+        "Die Mittelwerte der Spalte „…_der_experimente“ mitteln Experimentmittel, "
+        "nicht Einzelbewertungen; ungleiche Zeilenzahlen sind damit nicht gewichtet.",
+    ]
+    chapter = 2
+    for revision in sorted(groups):
+        entries = groups[revision]
+        parts.extend([
+            "",
+            "## " + str(chapter) + ". Promptrevision `" + revision + "`",
+            "",
+            "Experimente: " + str(len(entries)),
+            "",
+            "### " + str(chapter) + ".1 Experimente",
+            "",
+            markdown_table(pd.DataFrame(entries, columns=columns)),
+            "",
+            "### " + str(chapter) + ".2 Identität",
+            "",
+            markdown_table(pd.DataFrame(entries, columns=[
+                "experiment_id", "config_sha256", "manual_judge_rule_id",
+                "beschreibung", "verzeichnis",
+            ])),
+        ])
+        chapter += 1
+    if problems:
+        parts.extend(["", "## " + str(chapter) + ". Nicht lesbare Experimente", ""])
+        parts.extend("- " + problem for problem in problems)
+        chapter += 1
+    parts.extend(["", "## " + str(chapter) + ". Grenzen", "", _MARKDOWN_LIMITS, ""])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(parts), encoding="utf-8")
+    return target

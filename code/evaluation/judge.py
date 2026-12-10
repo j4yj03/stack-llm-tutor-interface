@@ -126,7 +126,15 @@ def _checked_configuration(value: dict) -> dict:
                 check_keys(item)
 
     check_keys(value)
-    return {key: value[key] for key in ("configuration", "config_sha256", "rule_id", "judge_model", "judge_parameters")}
+    result = {key: value[key] for key in ("configuration", "config_sha256", "rule_id", "judge_model", "judge_parameters")}
+    # Additive Metadaten: die Rubrik-/Promptrevision (manual-judge-<Revision>)
+    # steckt nicht im Hash; sie wird beibehalten, wenn der Server sie meldet.
+    revision = value.get("prompt_revision")
+    if revision is not None:
+        if not isinstance(revision, str) or not revision.strip() or len(revision) > 100:
+            raise JudgeRunError("Invalid prompt revision in the evaluation configuration response.")
+        result["prompt_revision"] = revision.strip()
+    return result
 
 
 def _base_url(value: str) -> str:
@@ -506,6 +514,21 @@ def _checked_judgement(value: dict) -> dict:
     return {**value, "diagnostic_question_quality": quality, "diagnosis_match": value.get("diagnosis_match")}
 
 
+def _comparable_snapshot(value: dict) -> dict:
+    """Vergleichsansicht eines Konfigurationssnapshots.
+
+    Snapshots, die vor der Promptrevision erstellt wurden, enthalten das
+    additive Feld nicht; der Vergleich ignoriert es dann statt hart
+    abzuweisen. Sobald die erwartete Identitaet eine Revision traegt, wird
+    sie gemeinsam mit dem Rest verglichen (Pinning).
+    """
+    if not isinstance(value, dict):
+        return value
+    if "prompt_revision" not in value:
+        return {key: item for key, item in value.items() if key != "prompt_revision"}
+    return value
+
+
 def _checked_result(body: dict, job: dict, runtime: dict) -> dict:
     if not isinstance(body, dict) or len(json.dumps(body, ensure_ascii=False).encode("utf-8")) > MAX_RESPONSE_BYTES:
         raise JudgeRunError("Invalid or oversized judge response.")
@@ -638,7 +661,8 @@ def execute_judge_run(
     if status != 200 or error is not None:
         raise JudgeRunError("Protected evaluation configuration preflight failed (HTTP " + str(status) + ").")
     remote = _checked_configuration(body)
-    if manifest.get("expected_configuration") is not None and remote != manifest["expected_configuration"]:
+    if manifest.get("expected_configuration") is not None and _comparable_snapshot(
+            remote) != _comparable_snapshot(manifest["expected_configuration"]):
         raise JudgeRunError("Observed server configuration differs from the prepared identity.")
     if not remote["judge_model"]:
         raise JudgeRunError("The server must configure an explicit evaluation judge model.")
@@ -648,7 +672,8 @@ def execute_judge_run(
     runtime = {"remote": remote, "selected_judge_model": model}
     runtime_path = directory / "runtime_configuration.json"
     if runtime_path.exists():
-        if json.loads(runtime_path.read_text(encoding="utf-8")) != runtime:
+        saved = json.loads(runtime_path.read_text(encoding="utf-8"))
+        if _comparable_snapshot(saved) != _comparable_snapshot(runtime):
             raise JudgeRunError("Judge server configuration/model changed; resume is forbidden.")
     else:
         _write_json(runtime_path, runtime)
@@ -706,6 +731,8 @@ def execute_judge_run(
             "judge_http_status": status, "returned": returned, "safe_error": safe_error,
             "retry_of_attempt_id": last_attempt.get(job["review_id"]) if retry_failed else None,
             "runtime_sha256": runtime_hash,
+            # Rubrik-/Promptrevision der Bewertung (beobachtet, additiv).
+            "prompt_revision": body.get("prompt_revision") if isinstance(body, dict) else None,
         }
         _append_jsonl(directory / RESULTS_FILE, result)
         _append_jsonl(directory / "events.jsonl", {"event": "attempt_finished", "attempt_id": attempt_id, "outcome": outcome, "ts_utc": wall_clock()})
@@ -837,7 +864,11 @@ def summarize_judgements(run_dir: Path, judge_run_id: str, *, compare_humans: bo
 # Humanratings und rubric-1.0; nie in Forschungskennzahlen.
 # --------------------------------------------------------------------------
 
-MANUAL_SCALE_RULE_ID = "manual-judge-1.1"
+# Die Rubrik-ID folgt der Serverrevision (manual-judge-<TUTOR_PROMT_REVISION>);
+# aeltere Logs mit "manual-judge-1.1" bleiben historisch. Die Evaluation bleibt
+# bewusst frei von App-Importen: der Client liest die ID aus der beobachteten
+# Serverkonfiguration und ratet nichts.
+MANUAL_SCALE_RULE_ID_PREFIX = "manual-judge-"
 JUDGE_BEWERTUNG_HEADER = "Judge LLM Bewertung"
 JUDGE_BEGRUENDUNG_HEADER = "Judge LLM Begründung"
 # Titel aelterer Mappen; der naechste Lauf benennt sie auf die neuen Titel um.
@@ -1161,10 +1192,13 @@ def build_judge_payload(
     expected_error: Optional[str],
     generator_rule_settings: Optional[dict] = None,
     judge_model: Optional[str] = None,
+    rubric: str = "",
 ) -> dict:
     """Strikter Request-Body für /api/evaluation/judge (Rubrik der manuellen Skala).
 
-    Ohne die optionalen Argumente entsteht der bisherige Payload (Regression).
+    `rubric` ist die revisionsabhaengige ID manual-judge-<TUTOR_PROMT_REVISION>;
+    run_judge übergibt die vom Server beobachtete ID (`manual_judge_rule_id`
+    der geschützten Konfiguration) — der Client rät keine Revision.
     `judge_model` wird nur gesetzt, wenn angefordert.
     """
     hint = target["hint"]
@@ -1178,7 +1212,7 @@ def build_judge_payload(
         "hint": hint,
         "hint_level": target["level"],
         "stage": "diagnostic" if target["level"] == 0 else "hint",
-        "rubric": MANUAL_SCALE_RULE_ID,
+        "rubric": rubric,
         "hint_policy": hint_policy_level,
         "reference_answer": reference["reference_answer"],
         "equivalent_forms": reference["equivalent_forms"],
@@ -1238,6 +1272,7 @@ def run_judge(
     judge_model: Optional[str] = None,
     backup_dir: Optional[Path] = None,
     expected_config_sha256: Optional[str] = None,
+    expected_prompt_revision: Optional[str] = None,
 ) -> dict:
     """Offline: reiner Plan, KEINE Mappenänderung (I-08). Live: Bewertung schreiben,
     niemals still wiederholen. Ein Backup je Aufruf/Sitzung (I-05)."""
@@ -1316,13 +1351,23 @@ def run_judge(
             + repr(status) + "): " + (detail or "")
         )
     policy_levels = (body.get("configuration") or {}).get("hint_policy") or {}
-    if body.get("manual_judge_rule_id") != MANUAL_SCALE_RULE_ID:
+    # Die Rubrik-ID folgt der Serverrevision (manual-judge-<TUTOR_PROMT_REVISION>);
+    # aeltere Server mit manual-judge-1.1 bleiben kompatibel, der Client rät nichts.
+    judge_rule = body.get("manual_judge_rule_id")
+    if not isinstance(judge_rule, str) or not judge_rule.startswith(MANUAL_SCALE_RULE_ID_PREFIX):
         raise JudgeError(
             "Server unterstützt die manuelle Skala nicht (manual_judge_rule_id="
             + repr(body.get("manual_judge_rule_id")) + ")"
         )
     config_sha256 = body.get("config_sha256")
-    judge_rule = body.get("manual_judge_rule_id")
+    # Revision aus der Konfiguration (body wird in der Schleife durch die
+    # Antwort ersetzt; das Ergebnis darf die Antwort-Revision nicht mischen).
+    config_revision = body.get("prompt_revision")
+    if expected_prompt_revision is not None and config_revision != expected_prompt_revision:
+        raise JudgeError(
+            "Promptrevisionsdrift: erwartet " + repr(expected_prompt_revision)
+            + ", Server meldet " + repr(config_revision) + " — kein Schreibvorgang"
+        )
     judge_model_configured = body.get("judge_model")
     judge_parameters = body.get("judge_parameters") or {}
     max_tokens = judge_parameters.get("max_tokens")
@@ -1393,6 +1438,7 @@ def run_judge(
             expected_errors.get(target["student_answer"]),
             generator_rule_settings=generator_rule_settings,
             judge_model=judge_model or None,
+            rubric=judge_rule,
         )
         attempted += 1
         url = base_url.rstrip("/") + "/api/evaluation/judge"
@@ -1413,6 +1459,7 @@ def run_judge(
                     "review_id": payload["review_id"],
                     "hint_sha256": payload["hint_sha256"],
                     "judge_model": body.get("judge_model"),
+                    "prompt_revision": body.get("prompt_revision"),
                     "rule_id": body.get("manual_judge_rule_id"),
                     "outcome": "alias_conflict",
                     "http_status": status,
@@ -1442,6 +1489,7 @@ def run_judge(
                 "begruendung": judgement["begruendung"],
                 "judge_model": body.get("judge_model"),
                 "config_sha256": body.get("config_sha256"),
+                "prompt_revision": body.get("prompt_revision"),
                 "rule_id": body.get("manual_judge_rule_id"),
                 "outcome": "written",
                 "http_status": status,
@@ -1489,6 +1537,7 @@ def run_judge(
         "rate_limited": rate_limited,
         "errors": errors,
         "config_sha256": config_sha256,
+        "prompt_revision": config_revision,
         "judge_rule": judge_rule,
         "judge_model_configured": judge_model_configured,
         "log_path": str(log_path),

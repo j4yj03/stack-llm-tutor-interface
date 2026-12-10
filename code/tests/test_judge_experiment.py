@@ -20,7 +20,7 @@ from evaluation import judge_experiment as ex
 from evaluation import judge
 from evaluation.extract_summary import extract_overview_values
 from evaluation.judge_export import TUTOR_LLM_TITLE
-from evaluation.judge import MANUAL_SCALE_RULE_ID
+from app.schemas import MANUAL_SCALE_RULE_ID
 
 REPO_CODE = Path(__file__).resolve().parents[1]
 TASK = REPO_CODE / "tasks" / "ableitung_kettenregel_cos_002.json"
@@ -160,6 +160,82 @@ def test_init_rejects_inconsistent_overview_status(runs_root, tmp_path):
     path = make_template(tmp_path / "v.xlsx", statuses={"R01": "Vielleicht", "R02": "Richtig"})
     with pytest.raises(ex.ExperimentError, match="unbekannter STACK-Status"):
         init(path)
+
+
+# --------------------------------------------------------------------------
+# Reparatur alter/defekter Mappen (repair_workbook; Befunde I-01…I-04, F10)
+# --------------------------------------------------------------------------
+
+def make_legacy_workbook(path: Path) -> Path:
+    """Kopie des alten Realrunden-Mustands: Diagnose-Flag ohne Klammern (R01),
+    leerer Versuch mit fremder Aufgabe und ohne Kontextflags (R03), Leerzeichen in A6 (R02)."""
+    workbook = openpyxl.load_workbook(
+        make_template(
+            path,
+            nonstandard={
+                "R01": '"include_question_text": true,\n"include_student_answer": true,\n'
+                       '"include_diagnosis_code": true',
+            },
+        )
+    )
+    workbook["R02"].cell(row=6, column=1, value="Hilfestufe ")
+    workbook["R03"].cell(row=2, column=1, value="Andere Aufgabe f(x)=-5*exp(x^2-2*exp(x))")
+    workbook["R03"].cell(row=2, column=3).value = None  # openpyxl: cell(value=None) setzt nicht
+    workbook.save(path)
+    return path
+
+
+def test_repair_workbook_dry_run_reports_and_writes_nothing(tmp_path):
+    path = make_legacy_workbook(tmp_path / "m.xlsx")
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    result = ex.repair_workbook(path, write=False)
+    assert result["written"] is False
+    assert result["vorher"]["nonstandard"] == ["R01"]
+    cells = {change["blatt"] + "!" + change["zelle"] for change in result["normalisierung"]["changes"]}
+    assert cells == {"R01!C2", "R02!A6", "R03!A2", "R03!C2"}
+    assert result["spiegelformeln"] is None
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+
+
+def test_repair_workbook_write_standardizes_installs_mirrors_and_verifies(tmp_path):
+    path = make_legacy_workbook(tmp_path / "m.xlsx")
+    backups = tmp_path / "backups"
+    result = ex.repair_workbook(path, write=True, backup_dir=backups)
+    assert result["written"] is True
+    assert result["nachher"]["nonstandard"] == []
+    assert result["nachher"]["konsistenz"] == []
+    standard = json.dumps(ex.STANDARD_CONTEXT, indent=2, ensure_ascii=False)
+    assert sheet_cell(path, "R01", 2, 3) == standard
+    assert sheet_cell(path, "R03", 2, 3) == standard
+    assert sheet_cell(path, "R03", 2, 1) == QUESTION  # Aufgabentext leerer Versuch
+    assert sheet_cell(path, "R02", 6, 1) == "Hilfestufe"  # Leerzeichen entfernt
+    assert sheet_cell(path, "R01", 7, 5) == ex.MIRROR_FORMULA.format(column="M", row=2)
+    assert sheet_cell(path, "R01", 7, 6) == ex.MIRROR_FORMULA.format(column="N", row=2)
+    assert sheet_cell(path, "R01", 2, 2) == "f'(x)=-sin(x^2+1)*2*x"  # Antworten bleiben
+    assert sheet_cell(path, "R01", 7, 3) is None  # Ausgabezellen bleiben leer
+    assert len(list(backups.glob("m.backup-*.xlsx"))) >= 1
+
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    second = ex.repair_workbook(path, write=True, backup_dir=backups)
+    assert second["vorher"]["nonstandard"] == []
+    assert second["normalisierung"]["changes"] == []
+    assert second["spiegelformeln"]["formulas_set"] == 0
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+
+
+def test_repair_reports_consistency_problems_without_blocking(tmp_path):
+    path = make_legacy_workbook(tmp_path / "m.xlsx")
+    workbook = openpyxl.load_workbook(path)
+    workbook["Übersicht"].cell(row=2, column=4, value="Unbekannt")
+    workbook.save(path)
+    result = ex.repair_workbook(path, write=True, backup_dir=tmp_path / "backups")
+    assert result["nachher"]["nonstandard"] == []
+    assert any("unbekannter STACK-Status" in problem for problem in result["nachher"]["konsistenz"])
+
+
+def test_repair_workbook_requires_file(tmp_path):
+    with pytest.raises(ex.ExperimentError, match="Arbeitsmappe nicht gefunden"):
+        ex.repair_workbook(tmp_path / "missing.xlsx")
 
 
 # --------------------------------------------------------------------------
@@ -466,18 +542,25 @@ JUDGE_CONFIG = {
 }
 
 
-def judge_transport(posts, config_body=None, judge_alias="judge-alias"):
+def judge_transport(posts, config_body=None, judge_alias="judge-alias",
+                    config_revision=None, response_revision=None):
     def transport(method, url, payload, timeout):
         if method == "GET" and url.endswith("/api/evaluation/config"):
-            return 200, dict(config_body or JUDGE_CONFIG), None, ""
+            body = dict(config_body or JUDGE_CONFIG)
+            if config_revision is not None:
+                body["prompt_revision"] = config_revision
+            return 200, body, None, ""
         posts.append(payload)
-        return 200, {
+        response = {
             "manual_judgement": {"bewertung": 4, "begruendung": "Begruendung"},
             "judge_model": judge_alias,
             "config_sha256": (config_body or JUDGE_CONFIG)["config_sha256"],
             "manual_judge_rule_id": MANUAL_SCALE_RULE_ID,
             "prompt_messages": [{"role": "system", "content": "JUDGE"}, {"role": "user", "content": "U"}],
-        }, None, ""
+        }
+        if response_revision is not None:
+            response["prompt_revision"] = response_revision
+        return 200, response, None, ""
     return transport
 
 
@@ -492,12 +575,14 @@ def test_judge_payload_default_is_unchanged_and_new_fields_are_optional():
     target = {"sheet": "R01", "level": 0, "question_text": "q", "student_answer": "a", "hint": "h",
               "context_options": {"include_question_text": True}}
     reference = {"reference_answer": "r", "equivalent_forms": []}
-    payload = judge.build_judge_payload(target, {"name": "n"}, reference, None, None)
+    payload = judge.build_judge_payload(target, {"name": "n"}, reference, None, None,
+                                        rubric=MANUAL_SCALE_RULE_ID)
     assert payload["generator_rule_settings"] is None
     assert "judge_model" not in payload
     with_new = judge.build_judge_payload(
         target, {"name": "n"}, reference, None, None,
         generator_rule_settings={"diagnosis_mode": "provided"}, judge_model="judge-x",
+        rubric=MANUAL_SCALE_RULE_ID,
     )
     assert with_new["judge_model"] == "judge-x"
     assert with_new["generator_rule_settings"] == {"diagnosis_mode": "provided"}
@@ -625,6 +710,128 @@ def test_missing_model_on_one_side_is_marked_unknown_not_ok():
     rows = ex.match_provider_attempts([_attempt(0, model="tutor-alias")], records)
     assert rows[0]["matched_blatt"] == "R01"
     assert rows[0]["model_abgleich"] == "unbekannt"
+
+
+# --------------------------------------------------------------------------
+# Provider-Abgleich: explizite Modellalias-Liste
+# --------------------------------------------------------------------------
+
+def test_provider_model_aliases_parse_pairs(tmp_path, monkeypatch):
+    monkeypatch.setattr(ex, "CODE_DIR", tmp_path)  # nie das lokale .env lesen
+    monkeypatch.setenv("PROVIDER_MODEL_ALIASES",
+                       " qwen-4-35b:latest=qwen4-35b-a3b ; glm-5=glm-5.3-flash,")
+    assert ex.provider_model_aliases() == {
+        "qwen-4-35b:latest": "qwen4-35b-a3b",
+        "glm-5": "glm-5.3-flash",
+    }
+    monkeypatch.delenv("PROVIDER_MODEL_ALIASES")
+    assert ex.provider_model_aliases() == {}
+    monkeypatch.setenv("PROVIDER_MODEL_ALIASES", " , ; ")
+    assert ex.provider_model_aliases() == {}  # nur Trennzeichen: leer, nicht fehlerhaft
+
+
+@pytest.mark.parametrize("raw", ["qwen-4-35b-a3b", "a=,=b"])
+def test_provider_model_aliases_reject_malformed_pairs(monkeypatch, raw):
+    monkeypatch.setenv("PROVIDER_MODEL_ALIASES", raw)
+    with pytest.raises(ex.ExperimentError, match="PROVIDER_MODEL_ALIASES"):
+        ex.provider_model_aliases()
+
+
+def test_provider_model_aliases_environment_wins_over_dotenv(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROVIDER_MODEL_ALIASES", "a=x")
+    (tmp_path / ".env").write_text('PROVIDER_MODEL_ALIASES="b=y"\n', encoding="utf-8")
+    monkeypatch.setattr(ex, "CODE_DIR", tmp_path)
+    assert ex.provider_model_aliases() == {"a": "x"}
+    monkeypatch.delenv("PROVIDER_MODEL_ALIASES")
+    assert ex.provider_model_aliases() == {"b": "y"}
+
+
+def test_match_provider_attempts_accepts_explicit_alias_pair():
+    records = [{"ts": _ts(0), "blatt": "R01", "stufe": "0", "outcome": "written",
+                "model": "qwen-4-35b:latest"}]
+    attempts = [_attempt(0, usage=650, model="qwen4-35b-a3b")]
+    aliases = {"qwen-4-35b:latest": "qwen4-35b-a3b"}
+    without = ex.match_provider_attempts(attempts, records)
+    assert without[0]["matched_blatt"] == "" and without[0]["model_abgleich"] == "nicht_zugeordnet"
+    rows = ex.match_provider_attempts(attempts, records, aliases)
+    assert rows[0]["matched_blatt"] == "R01"
+    assert rows[0]["matched_model"] == "qwen-4-35b:latest"
+    assert rows[0]["model_abgleich"] == "alias"
+
+
+def test_match_provider_attempts_normalizes_only_the_latest_tag():
+    """Nur der Ollama-Standardtag `:latest` ist bedeutungslos und wird normalisiert."""
+    records = [{"ts": _ts(0), "blatt": "R01", "stufe": "0", "outcome": "written",
+                "model": "qwen-4-35b:latest"}]
+    for model in ("qwen-4-35b", "qwen-4-35b:LATEST"):
+        rows = ex.match_provider_attempts([_attempt(0, model=model)], records)
+        assert rows[0]["matched_blatt"] == "R01" and rows[0]["model_abgleich"] == "ok"
+    # Bedeutungsvolle Tags bleiben unterscheidbar (qwen3.6:27b ≠ qwen3.6:72b).
+    records = [{"ts": _ts(0), "blatt": "R01", "stufe": "0", "outcome": "written",
+                "model": "qwen3.6:27b"}]
+    rows = ex.match_provider_attempts([_attempt(0, model="qwen3.6:72b")], records)
+    assert rows[0]["matched_blatt"] == "" and rows[0]["model_abgleich"] == "nicht_zugeordnet"
+
+
+def test_tutor_transfer_writes_measured_tokens_via_latest_tag(runs_root, template, monkeypatch):
+    """Alias mit `:latest`-Tag gegen denselben Namen ohne Tag: ohne Alias-Liste zuordnen."""
+    directory = Path(init(template, levels=(0,))["directory"])
+    workbook_path = directory / "workbook.xlsx"
+    monkeypatch.setattr(ex, "provider_settings", lambda: ("https://prov.test", "tok", "Quelle: test"))
+    monkeypatch.setattr(ex, "provider_model_aliases", lambda: {})
+    fake = FakeTutor()
+    run_round(directory, fake.post, get=fake.get)
+
+    def _tagged_attempt(sheet):
+        attempt = _attempt_at_log(directory, sheet)
+        attempt["model"] = attempt["model"] + ":latest"  # Management-API meldet denselben Namen mit Tag
+        return attempt
+
+    result = ex.run_provider_transfer(
+        directory, source="tutor", execute_live=True,
+        fetch=lambda url, token, rng, timeout: [_tagged_attempt("R01"), _tagged_attempt("R02")],
+    )
+    assert result["zugeordnet"] == 2 and result["modell_ok"] == 2 and result["modell_alias"] == 0
+    assert result["excel_status"] == {"in_excel_geschrieben": 2}
+    assert sheet_cell(workbook_path, "R01", 7, 4) == "650 (€0.000144)"
+
+
+def test_alias_mapping_still_rejects_unknown_model_pairs():
+    records = [{"ts": _ts(0), "blatt": "R01", "stufe": "0", "outcome": "written",
+                "model": "qwen-4-35b:latest"}]
+    rows = ex.match_provider_attempts([_attempt(0, model="gpt-other")],
+                                      records, {"qwen-4-35b:latest": "qwen4-35b-a3b"})
+    assert rows[0]["matched_blatt"] == "" and rows[0]["model_abgleich"] == "nicht_zugeordnet"
+
+
+def test_tutor_transfer_writes_measured_tokens_via_alias_pair(runs_root, template, monkeypatch):
+    """Provider-interner Name ≠ Tutor-Alias: Zuordnung nur über die Alias-Liste."""
+    directory = Path(init(template, levels=(0,))["directory"])
+    workbook_path = directory / "workbook.xlsx"
+    monkeypatch.setattr(ex, "provider_settings", lambda: ("https://prov.test", "tok", "Quelle: test"))
+    monkeypatch.setattr(ex, "provider_model_aliases",
+                        lambda: {"tutor-alias": "provider-name"})
+    fake = FakeTutor()
+    run_round(directory, fake.post, get=fake.get)
+
+    def _provider_named_attempt(sheet):
+        attempt = _attempt_at_log(directory, sheet)
+        attempt["model"] = "provider-name"  # interner Name der Management-API
+        return attempt
+
+    result = ex.run_provider_transfer(
+        directory, source="tutor", execute_live=True,
+        fetch=lambda url, token, rng, timeout: [
+            _provider_named_attempt("R01"), _provider_named_attempt("R02")],
+    )
+    assert result["modell_aliases"] == ["tutor-alias=provider-name"]
+    assert result["zugeordnet"] == 2 and result["modell_alias"] == 2 and result["modell_ok"] == 0
+    assert result["excel_status"] == {"in_excel_geschrieben": 2}
+    assert sheet_cell(workbook_path, "R01", 7, 4) == "650 (€0.000144)"
+    assert sheet_cell(workbook_path, "R01", 6, 4) == ex.TOKEN_HEADER_MEASURED
+    with (directory / "provider_usage_log.csv").open(encoding="utf-8-sig") as handle:
+        rows = list(csv.DictReader(handle, delimiter=";"))
+    assert {row["model_abgleich"] for row in rows if row["matched_blatt"]} == {"alias"}
 
 
 def test_read_tutor_log_keeps_only_written_rows_with_timestamp(runs_root, template):
@@ -1215,3 +1422,181 @@ def test_open_item_reports_nearest_deviation():
     items = ex.unmatched_records(attempts, records)
     assert items[0]["blatt"] == "R01"
     assert items[0]["naechste_abweichung_s"] == -125.0
+
+
+# --------------------------------------------------------------------------
+# Promptrevision (TUTOR_PROMT_REVISION): Mappe, Manifest, Drift
+# --------------------------------------------------------------------------
+
+def body_with_revision(revision, **kwargs):
+    return 200, {**tutor_body(**kwargs), "prompt_revision": revision}, None
+
+
+def health_with_revision(revision):
+    def get(url, timeout):
+        return 200, {**HEALTH, "prompt_revision": revision}, None
+    return get
+
+
+def test_prompt_revision_from_the_response_lands_in_a1_and_manifest(runs_root, template):
+    directory = Path(init(template, levels=(0,))["directory"])
+    fake = FakeTutor([body_with_revision("r1"), body_with_revision("r1")])
+    summary = run_round(directory, fake.post, get=health_with_revision("r1"))
+
+    assert summary["abbruch"] is None and summary["prompt_revision"] == "r1"
+    workbook = openpyxl.load_workbook(directory / "workbook.xlsx")
+    assert workbook["Übersicht"].cell(row=1, column=1).value == "r1"
+    assert ex.read_prompt_revision(workbook) == "r1"
+    assert ex.load_manifest(directory).observed.prompt_revision == "r1"
+    assert set(ex.load_results(directory)["prompt_revision"]) == {"r1"}
+
+
+def test_unknown_revision_stays_unknown(runs_root, template):
+    """Ohne Serverangabe wird nichts geraten: A1 bleibt die Kopfzeile."""
+    directory = Path(init(template, levels=(0,))["directory"])
+    fake = FakeTutor()
+    run_round(directory, fake.post, get=fake.get)
+    workbook = openpyxl.load_workbook(directory / "workbook.xlsx")
+    assert ex.read_prompt_revision(workbook) is None
+    assert ex.load_manifest(directory).observed.prompt_revision is None
+    assert ex.load_results(directory)["prompt_revision"].isna().all()
+
+
+def test_changed_revision_in_a_response_aborts_the_round(runs_root, template):
+    directory = Path(init(template, levels=(0,))["directory"])
+    fake = FakeTutor([body_with_revision("r1"), body_with_revision("r2")])
+    summary = run_round(directory, fake.post, get=health_with_revision("r1"))
+
+    assert summary["abbruch"] == "prompt_revision_drift"
+    assert summary["geschrieben"] == 1
+    with (directory / ex.TUTOR_LOG).open(encoding="utf-8-sig", newline="") as handle:
+        outcomes = [row["outcome"] for row in csv.DictReader(handle, delimiter=";")]
+    assert outcomes[-1] == "prompt_revision_drift"
+    workbook = openpyxl.load_workbook(directory / "workbook.xlsx")
+    assert ex.read_prompt_revision(workbook) == "r1"
+
+
+def test_health_revision_drift_blocks_before_sending(runs_root, template):
+    directory = Path(init(template, levels=(0,))["directory"])
+    manifest = ex.load_manifest(directory)
+    manifest.observed.prompt_revision = "r1"
+    ex.write_manifest(directory, manifest)
+    fake = FakeTutor()
+    with pytest.raises(ex.ExperimentError, match="Promptrevisionsdrift"):
+        run_round(directory, fake.post, get=health_with_revision("r2"))
+    assert fake.calls == []
+
+
+def test_set_prompt_revision_is_idempotent_and_rejects_a_second_revision(runs_root, template):
+    directory = Path(init(template, levels=(0,))["directory"])
+    workbook = openpyxl.load_workbook(directory / "workbook.xlsx")
+    assert ex.set_prompt_revision(workbook, "r1") is True
+    assert ex.set_prompt_revision(workbook, "r1") is False
+    assert ex.set_prompt_revision(workbook, None) is False
+    with pytest.raises(ex.ExperimentError, match="Promptrevision der Mappe"):
+        ex.set_prompt_revision(workbook, "r2")
+
+
+def test_summary_inherits_the_revision_cell(runs_root, template, tmp_path):
+    directory = Path(init(template, levels=(0,))["directory"])
+    fake = FakeTutor([body_with_revision("r1"), body_with_revision("r1")])
+    run_round(directory, fake.post, get=health_with_revision("r1"))
+    result = extract_overview_values(directory / "workbook.xlsx", tmp_path / "summary.xlsx")
+    assert result["prompt_revision"] == "r1"
+    summary = openpyxl.load_workbook(tmp_path / "summary.xlsx")
+    assert summary["Übersicht"].cell(row=1, column=1).value == "r1"
+
+
+# --------------------------------------------------------------------------
+# Markdown-Berichte
+# --------------------------------------------------------------------------
+
+def test_markdown_report_contains_results_and_no_code(runs_root, template):
+    directory = Path(init(template, levels=(0,))["directory"])
+    fake = FakeTutor([body_with_revision("r1"), body_with_revision("r1")])
+    run_round(directory, fake.post, get=health_with_revision("r1"))
+    df = ex.load_results(directory)
+    summaries = ex.summarize_results(df)
+
+    path = ex.write_markdown_report(
+        directory, df, summaries,
+        tables={"Token und Kosten": pd.DataFrame([{"tokens": 10, "kosten_eur": None}])},
+    )
+    text = path.read_text(encoding="utf-8")
+    assert path == directory / "derived" / "auswertung.md"
+    assert "Promptrevision (`TUTOR_PROMT_REVISION`): **r1**" in text
+    assert "## 2. Ergebnisse je Stufe" in text
+    assert "## 6. Token und Kosten" in text
+    assert "| tokens | kosten_eur |" in text and "| 10 | – |" in text  # fehlend bleibt fehlend
+    assert "```" not in text and "import " not in text
+    assert "Grenzen" in text
+
+
+def test_markdown_table_renders_missing_values_and_escapes_pipes():
+    frame = pd.DataFrame([{"a": None, "b": "x|y", "c": 1.5}])
+    table = ex.markdown_table(frame)
+    assert "| – | x\\|y | 1.5 |" in table
+    assert ex.markdown_table(pd.DataFrame()) == "_keine Daten_"
+
+
+def test_overall_report_groups_experiments_by_prompt_revision(runs_root, template):
+    first = Path(init(template, experiment_id="exp-r1", levels=(0,))["directory"])
+    run_round(first, FakeTutor([body_with_revision("r1"), body_with_revision("r1")]).post,
+              get=health_with_revision("r1"))
+    second = Path(init(template, experiment_id="exp-r2", levels=(0,))["directory"])
+    run_round(second, FakeTutor([body_with_revision("r2"), body_with_revision("r2")]).post,
+              get=health_with_revision("r2"))
+    third = Path(init(template, experiment_id="exp-alt", levels=(0,))["directory"])
+    run_round(third, FakeTutor().post, get=FakeTutor().get)
+
+    path = ex.write_overall_report()
+    text = path.read_text(encoding="utf-8")
+    assert path == ex.experiments_root() / "Gesamtauswertung.md"
+    assert "## 1. Überblick je Promptrevision" in text
+    assert "## 2. Promptrevision `r1`" in text
+    assert "## 3. Promptrevision `r2`" in text
+    assert "## 4. Promptrevision `unbekannt`" in text  # nie geraten
+    assert "exp-alt" in text and "exp-r1" in text and "exp-r2" in text
+
+
+def test_overall_report_reports_unreadable_experiments(runs_root, template):
+    directory = Path(init(template, experiment_id="exp-ok", levels=(0,))["directory"])
+    run_round(directory, FakeTutor([body_with_revision("r1"), body_with_revision("r1")]).post,
+              get=health_with_revision("r1"))
+    broken = ex.experiments_root() / "exp-kaputt"
+    broken.mkdir(parents=True)
+    (broken / "experiment.json").write_text("{", encoding="utf-8")
+
+    overviews, problems = ex.collect_experiment_overviews()
+    assert [entry["experiment_id"] for entry in overviews] == ["exp-ok"]
+    assert problems and problems[0].startswith("exp-kaputt")
+    assert "Nicht lesbare Experimente" in ex.write_overall_report().read_text(encoding="utf-8")
+
+
+def test_judge_round_records_the_observed_prompt_revision(runs_root, template):
+    """Der Judge-Lauf übernimmt die beobachtete Revision in Manifest und Ergebnis."""
+    directory = Path(init(template, levels=(0,))["directory"])
+    _prefill_hints(directory / "workbook.xlsx", {("R01", 7): "Hinweis eins"})
+    result = ex.run_judge_round(
+        directory, base_url="http://judge.test", execute_live=True,
+        judge_model="judge-alias",
+        transport=judge_transport([], config_revision="r1", response_revision="r1"),
+    )
+    assert result["prompt_revision"] == "r1"
+    assert ex.load_manifest(directory).observed.prompt_revision == "r1"
+
+
+def test_judge_round_aborts_on_prompt_revision_drift(runs_root, template):
+    directory = Path(init(template, levels=(0,))["directory"])
+    manifest = ex.load_manifest(directory)
+    manifest.observed.prompt_revision = "r1"
+    ex.write_manifest(directory, manifest)
+    _prefill_hints(directory / "workbook.xlsx", {("R01", 7): "Hinweis eins"})
+    with pytest.raises(Exception, match="Promptrevisionsdrift"):
+        ex.run_judge_round(
+            directory, base_url="http://judge.test", execute_live=True,
+            judge_model="judge-alias",
+            transport=judge_transport([], config_revision="r2", response_revision="r2"),
+        )
+    # nichts geschrieben
+    assert ex.load_results(directory)["judge_bewertung"].isna().all()

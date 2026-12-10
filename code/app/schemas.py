@@ -185,6 +185,9 @@ class TutorResponse(BaseModel):
     configuration: Dict[str, Any] = Field(default_factory=dict)
     config_sha256: str
     policy_mode: str
+    # Beobachtete Prompttextrevision (TUTOR_PROMT_REVISION); additives
+    # Metadatenfeld, kein Bestandteil von configuration/config_sha256.
+    prompt_revision: Optional[str] = None
     stage: str
     diagnosis_hypothesis: Optional[str] = None
     start_prompt_messages: Optional[List[Dict[str, str]]] = None
@@ -202,11 +205,17 @@ class ChatHistoryResponse(BaseModel):
 # Judge (Zweitmodellbewertung): beide Rubriken, eine Route, ein Request-Modell.
 # Die manuelle Skala ist ein Kalibrierungsartefakt (docs/eval/
 # auswertung_erstantworten_AZ.md); rubric-1.0 ist die protocol-2-Rubrik.
-# Rubrik-ID-Strings bleiben Identitaet (historische Logs vergleichbar).
+# Die Rubrik-ID der manuellen Skala folgt der Promptrevision
+# (manual-judge-<TUTOR_PROMT_REVISION>); aeltere Logs mit "manual-judge-1.1"
+# bleiben historisch. Zur Laufzeit gilt die ID der AKTIVEN Revision
+# (app.prompt_texts.PROMPT_TEXTS); die Konstante unten ist der
+# Importzeit-Default fuer die ausgelieferte Revision.
 # ---------------------------------------------------------------------------
 
+from app import prompt_texts  # noqa: E402  (kein Zyklus: prompt_texts nutzt nur app.config)
+
 JUDGE_RULE_ID = "judge-rubric-1.0-v2"
-MANUAL_SCALE_RULE_ID = "manual-judge-1.1"
+MANUAL_SCALE_RULE_ID = prompt_texts.MANUAL_SCALE_RULE_ID_PREFIX + prompt_texts.PROMPT_TEXTS.revision
 LIKERT_FIELDS = [
     "passung_fehler",
     "verstaendlichkeit",
@@ -304,12 +313,13 @@ class JudgeRequest(_StrictModel):
     """Ein Zweitmodell-Request fuer beide Rubriken (eine Route).
 
     rubric waehlt die Bewertungsskala: "judge-rubric-1.0-v2" (Likert-Felder,
-    diagnostic_question_quality, diagnosis_match) oder "manual-judge-1.1"
-    (0-5-Regelskala der manuellen Runde, {"bewertung", "begruendung"}).
+    diagnostic_question_quality, diagnosis_match) oder die manuelle Skala
+    mit revisionsabhaengiger ID "manual-judge-<TUTOR_PROMT_REVISION>"
+    (0-5-Regelskala, {"bewertung", "begruendung"}).
     Rubrikfremde Felder werden strikt abgewiesen.
     """
 
-    rubric: Literal[JUDGE_RULE_ID, MANUAL_SCALE_RULE_ID]
+    rubric: Annotated[str, Field(min_length=1, max_length=100)]
     review_id: Identifier
     target_attempt_id: Identifier
     hint_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -348,7 +358,12 @@ class JudgeRequest(_StrictModel):
             raise ValueError("Task, answer and hint must contain non-whitespace text.")
         if len(json.dumps(self.model_dump(), ensure_ascii=False).encode("utf-8")) > 200000:
             raise ValueError("Judge request exceeds its total size limit.")
-        if self.rubric == MANUAL_SCALE_RULE_ID:
+        if self.rubric not in {JUDGE_RULE_ID, prompt_texts.PROMPT_TEXTS.manual_scale_rule_id}:
+            raise ValueError(
+                "Unknown rubric; expected judge-rubric-1.0-v2 or "
+                "manual-judge-<TUTOR_PROMT_REVISION> of the active revision."
+            )
+        if self.rubric == prompt_texts.PROMPT_TEXTS.manual_scale_rule_id:
             if (self.solution_steps or self.verification is not None
                     or self.diagnosis_hypothesis is not None or self.current_message is not None
                     or self.turn_index is not None or self.observed_context is not None):

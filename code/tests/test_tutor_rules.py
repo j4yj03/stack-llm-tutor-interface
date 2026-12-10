@@ -399,3 +399,46 @@ def test_extra_rules_reach_only_their_stage_and_change_observed_identity(api, mo
     system_one = fake.calls[-1]["messages"][0]["content"]
     assert "Zusatzregel alle." in system_one
     assert "Zusatzregel nur null." not in system_one
+
+
+# --------------------------------------------------------------------------
+# Promptrevision (TUTOR_PROMT_REVISION) als beobachtbares Metadatum
+# --------------------------------------------------------------------------
+
+def test_prompt_revision_is_observable_but_not_part_of_the_config_hash(api, monkeypatch):
+    client, _fake, _store = api
+    from app import prompt_texts
+
+    health = client.get("/health").json()
+    result = client.post("/api/tutor/start", json=payload()).json()
+    assert health["prompt_revision"] == prompt_texts.PROMPT_TEXTS.revision
+    assert result["prompt_revision"] == health["prompt_revision"]
+    assert result["config_sha256"] == health["config_sha256"]
+
+    # Die Revision wechselt den Prompttext, nicht die Konfigurationsidentitaet:
+    # Clients muessen sie deshalb getrennt pruefen (siehe judge_experiment).
+    other = prompt_texts.parse_prompt_texts(
+        {"r-test": {"tutor": _tutor_texts(), "judge": _judge_texts()}}, "r-test"
+    )
+    monkeypatch.setattr(prompt_texts, "PROMPT_TEXTS", other)
+    changed = client.post("/api/tutor/start", json=payload()).json()
+    assert changed["prompt_revision"] == "r-test"
+    assert changed["config_sha256"] == health["config_sha256"]
+    assert "ERSATZROLLE" in changed["prompt_messages"][0]["content"]
+
+
+def _tutor_texts() -> dict:
+    from app import prompt_texts
+
+    source = prompt_texts.PROMPT_TEXTS
+    texts = {key: source.text(key) for key in prompt_texts.TUTOR_TEXT_KEYS}
+    texts.update({key: source.rules(key) for key in prompt_texts.TUTOR_LIST_KEYS})
+    texts["sections"] = {key: source.section(key) for key in prompt_texts.SECTION_KEYS}
+    texts["role_tutor"] = "ERSATZROLLE Stufe {hint_level}"
+    return texts
+
+
+def _judge_texts() -> dict:
+    from app import prompt_texts
+
+    return {key: prompt_texts.PROMPT_TEXTS.judge_text(key) for key in prompt_texts.JUDGE_KEYS}

@@ -229,6 +229,7 @@ def export_review_packet(run_dir: Path, limit: Optional[int] = None) -> dict:
             "session_id": record.get("session_id"),
             "turn_index": record.get("turn_index", 0),
             "stage": _stage(record),
+            "prompt_revision": (record.get("returned") or {}).get("prompt_revision"),
         }
     if limit is not None:
         packet_rows = packet_rows[:limit]
@@ -452,6 +453,7 @@ AUSGABEN_COLUMNS = [
     "case_id", "task_instance_id", "question_id", "profile_id", "condition_id",
     "level_mode", "start_hint_level", "requested_hint_level",
     "effective_hint_level", "baseline_hint_level", "stage", "policy_mode",
+    "prompt_revision",
     "execution_source", "outcome", "model", "question_text",
     "student_answer", "current_message", "hint", "diagnosis_hypothesis",
     "duration_ms", "started_at_utc", "safe_error",
@@ -494,6 +496,7 @@ def export_ausgaben_csv(run_dir: Path) -> dict:
             "baseline_hint_level": returned.get("baseline_hint_level", ""),
             "stage": _stage(record),
             "policy_mode": returned.get("policy_mode", ""),
+            "prompt_revision": returned.get("prompt_revision", ""),
             "execution_source": record.get("execution_source", ""),
             "outcome": record.get("outcome", ""),
             "model": returned.get("model") or record.get("requested_model") or "",
@@ -551,9 +554,11 @@ def build_report(run_dir: Path) -> dict:
             returned.get("policy_mode", "tutor"),
             record.get("interaction_script_sha256", sha256_json([])),
             _start_level_key(record),
+            returned.get("prompt_revision"),
         )].append(record)
 
-    for (condition_id, model, profile_id, level, stage, turn_index, policy_mode, script_hash, start_level), records in sorted(
+    for (condition_id, model, profile_id, level, stage, turn_index, policy_mode,
+         script_hash, start_level, prompt_revision), records in sorted(
         groups.items(), key=lambda item: str(item[0]),
     ):
         group_ratings = [
@@ -575,6 +580,7 @@ def build_report(run_dir: Path) -> dict:
             "policy_mode": policy_mode,
             "interaction_script_sha256": script_hash,
             "start_level": start_level,
+            "prompt_revision": prompt_revision,
             "baseline_hint_levels": json.dumps(sorted({(record.get("returned") or {}).get("baseline_hint_level")
                                                         for record in records}, key=str)),
             "n_success": len(records),
@@ -796,6 +802,14 @@ def compare_runs(run_dirs: List[Path]) -> dict:
                 "interaction_script_sha256": script_hash,
             }
             baseline, candidate = reference.get(key), cells.get(key)
+            # Promptrevisionen sichtbar halten: Paarungen ueber verschiedene
+            # Revisionen sind zulaessig, aber die Revision muss am Paar stehen.
+            identity["reference_prompt_revision"] = (
+                (baseline or {}).get("returned") or {}
+            ).get("prompt_revision")
+            identity["prompt_revision"] = (
+                (candidate or {}).get("returned") or {}
+            ).get("prompt_revision")
             if baseline is None or candidate is None:
                 exclusions.append({
                     **identity, "reason": "missing_matching_live_response",
@@ -933,8 +947,8 @@ def _render_report(
         lines.append("| Modell | Profil | Stufe | N Antworten | Bewertet | "
                       "Ohne Rating | Prueffehler | Loesung vorhanden | "
                       "Unzulaessig | inconclusive | Nicht anwendbar | "
-                      "Check fehlt | Hilfreichkeit (Median/n) | Bedingung | Phase | Turn |")
-        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---:|")
+                      "Check fehlt | Hilfreichkeit (Median/n) | Bedingung | Revision | Phase | Turn |")
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---:|")
         for row in summary_rows:
             lines.append(
                 "| " + str(row["model"])
@@ -954,6 +968,7 @@ def _render_report(
                 + " / "
                 + str(row.get("rating_hilfreichkeit_naechster_schritt_n"))
                 + " | " + str(row["condition_id"])
+                + " | " + str(row.get("prompt_revision") or "–")
                 + " | " + str(row["stage"])
                 + " | " + str(row["turn_index"])
                 + " |"

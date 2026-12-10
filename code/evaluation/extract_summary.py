@@ -8,7 +8,11 @@ keine gecachten Formelergebnisse; `data_only=True` lieferte dann nur None und
 die Summary blieb leer. Diese Version löst solche INDIRECT-Ketten deshalb
 selbst gegen die Rxx-Blätter auf (Werte, keine Neuberechnung); Formeln, die
 sich nicht auflösen lassen (z. B. AVERAGE ohne Cache), bleiben leer und werden
-im Ergebnis ausgeiesen - nichts wird geraten oder erfunden.
+im Ergebnis ausgeiesen - nichts wird geraten oder erfunden. Excel kann die
+gleiche Formel auch als Arrayformel (Ctrl+Shift+Enter) ablegen; dann liefert
+openpyxl ein `ArrayFormula`-Objekt statt eines Strings — auch diese werden
+über ihren `.text` aufgelöst, sonst verlöre eine Mappe ohne Cache ihre
+Übersicht-Spalten J-R.
 
 Usage:
     python extract_summary.py <workbook.xlsx> [-o output.xlsx]
@@ -144,8 +148,13 @@ def extract_overview_values(workbook_path, output_path=None):
     for row in ws_formulas.iter_rows():
         for cell in row:
             value = ws_values.cell(row=cell.row, column=cell.column).value
-            if value is None and isinstance(cell.value, str) and cell.value.startswith("="):
-                resolved = _resolve_formula(cell.value, cell.row, ws_values, wb_values)
+            # ArrayFormeln (Excel: Ctrl+Shift+Enter) liefern ein Objekt statt eines
+            # Strings; ihr Formeltext steht in .text. Ohne Cache wird er aufgelöst.
+            formula_text = cell.value
+            if hasattr(formula_text, "text"):
+                formula_text = formula_text.text
+            if value is None and isinstance(formula_text, str) and formula_text.startswith("="):
+                resolved = _resolve_formula(formula_text, cell.row, ws_values, wb_values)
                 if resolved is None:
                     unresolved_count += 1
                     if len(unresolved_cells) < _MAX_REPORTED_UNRESOLVED:
@@ -168,8 +177,16 @@ def extract_overview_values(workbook_path, output_path=None):
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb_new.save(output_path)
 
+    # Zelle A1 trägt die Promptrevision (TUTOR_PROMT_REVISION) der Mappe; sie
+    # wird unverändert mitkopiert. Die alte Kopfzeile "#" bedeutet "unbekannt".
+    revision = ws_new.cell(row=1, column=1).value
+    revision = str(revision).strip() if revision is not None else ""
+    if revision in ("", "#"):
+        revision = None
+
     return {
         "success": True,
+        "prompt_revision": revision,
         "source": str(workbook_path),
         "output": str(output_path),
         "rows": ws_formulas.max_row,
@@ -201,6 +218,7 @@ def main():
         print(f"  Source: {result['source']}")
         print(f"  Output: {result['output']}")
         print(f"  Rows: {result['rows']}, Columns: {result['columns']}")
+        print(f"  Promptrevision (A1): {result['prompt_revision'] or 'unbekannt'}")
         print(f"  Aufgeloeste INDIRECT-Formeln: {result['resolved_formulas']}")
         print(f"  Nicht aufgeloest (leer gelassen): {result['unresolved_formulas']}"
               + (f" {result['unresolved_cells']}" if result["unresolved_cells"] else ""))

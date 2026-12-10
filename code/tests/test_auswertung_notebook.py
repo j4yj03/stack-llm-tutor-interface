@@ -286,6 +286,16 @@ def test_full_offline_roundtrip_with_transfer_export_and_plots(monkeypatch, expe
     content = (derived / "auswertung_uebereinstimmung.csv").read_text(encoding="utf-8-sig")
     assert ";" in content and "judge_modell" in content
 
+    # Markdown: vollstaendige Auswertung je Experiment und Gesamtbericht je Revision
+    report = (derived / "auswertung.md").read_text(encoding="utf-8")
+    assert "# Auswertung: aus-test-001" in report
+    assert "Promptrevision (`TUTOR_PROMT_REVISION`): **unbekannt**" in report  # nie geraten
+    assert "## 2. Ergebnisse je Stufe" in report and "judge-alias" in report
+    assert "```" not in report
+    overall = (experiment_env["runs"] / "manual" / "Gesamtauswertung.md").read_text(encoding="utf-8")
+    assert "## 1. Überblick je Promptrevision" in overall
+    assert "Promptrevision `unbekannt`" in overall and "aus-test-001" in overall
+
 
 def test_plot_export_writes_pngs(monkeypatch, experiment_env):
     monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("kein Netz"))
